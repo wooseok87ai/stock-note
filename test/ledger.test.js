@@ -50,3 +50,10 @@ test('받은 이자와 낸 신용 이자를 나눠 센다', () => {
   const s = L.summarize([t('배당', 100, 15), t('이자', 30), t('이자', -500)]);
   assert.deepEqual([s.dividend, s.interest, s.paid, s.total], [85, 30, 500, -385]);
 });
+
+test('누적 손익은 날짜순으로 쌓이고, 마지막 값은 전체 합계와 같다', () => {
+  const { rows } = L.build([T('2025-12-30', '매도', 1, 130), T('2025-01-02', '매수', 2, 100), T('2026-02-01', '매도', 1, 90), { ...T('2026-02-01', '배당', 0, 0), amount: 5 }]);
+  const g = L.growth([...rows].reverse());
+  assert.deepEqual(g, [{ date: '2025-12-30', day: 30, total: 30 }, { date: '2026-02-01', day: -5, total: 25 }]);
+  assert.equal(g.at(-1).total, L.summarize(rows).total);
+});

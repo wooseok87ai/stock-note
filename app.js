@@ -108,6 +108,7 @@
     $$('#tabs a').forEach((x) => (x.hash === '#' + tab ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
     $('#app').innerHTML = data ? pages[tab][1]() : welcome();
     if (tab === 'market' && data) drawMarket();
+    if (tab === 'journal' && data) drawGrowth();
   }
 
   const welcome = () => `<section><h2>구글 시트를 연결해 주세요</h2><p>계좌와 거래는 내 구글 시트에만 저장됩니다. 설치 안내에서 만든 웹 앱 URL과 휴대폰용 접속 키를 넣으면 됩니다.</p>
@@ -172,7 +173,7 @@
       <dl class="stats"><div><dt>매도 손익</dt><dd class="num">${sign(s.pnl)}</dd></div><div><dt>받은 배당과 이자</dt><dd class="num">${sign(s.dividend + s.interest)}</dd></div>${s.paid ? `<div><dt>낸 신용 이자 등</dt><dd class="num">${sign(-s.paid)}</dd></div>` : ''}<div><dt>수수료와 세금</dt><dd class="num">${won(s.fee + s.tax)}</dd></div>
       <div><dt>이익 본 매도</dt><dd class="num">${s.sells - s.unknown ? `${s.sells - s.unknown}번 중 ${s.wins}번` : '없음'}</dd></div></dl>
       ${s.unknown ? `<p class="small" style="margin-top:12px">매도 ${s.unknown}건은 산 기록이 없거나 모자라 손익에서 뺐습니다. 더 오래된 거래내역을 넣으면 계산됩니다.</p>` : ''}</section>
-      <section><h2>${view.year ? '월별' : '연도별'} 손익</h2><div class="bars" style="margin-top:12px;--z:${z}%">${bars.map(([k, v]) => `<button data-do="month" data-k="${k}" aria-pressed="${view.month === k}">${label(k)}</button><div class="plot"><i style="left:${v < 0 ? z + v / span * 100 : z}%;width:${Math.abs(v) / span * 100}%;background:var(--${v < 0 ? 'down' : 'up'})"></i></div><span class="num ${tone(v)}" style="text-align:right">${sign(v)}</span>`).join('')}</div></section>
+      <section><div class="head"><h2>${view.sum ? '누적 손익' : `${view.year ? '월별' : '연도별'} 손익`}</h2><div class="pick"><button data-do="sum" data-k="" aria-pressed="${!view.sum}">기간별</button><button data-do="sum" data-k="1" aria-pressed="${!!view.sum}">누적</button></div></div>${view.sum ? growthBox(mine) : `<div class="bars" style="margin-top:12px;--z:${z}%">${bars.map(([k, v]) => `<button data-do="month" data-k="${k}" aria-pressed="${view.month === k}">${label(k)}</button><div class="plot"><i style="left:${v < 0 ? z + v / span * 100 : z}%;width:${Math.abs(v) / span * 100}%;background:var(--${v < 0 ? 'down' : 'up'})"></i></div><span class="num ${tone(v)}" style="text-align:right">${sign(v)}</span>`).join('')}</div>`}</section>
       <section><details><summary>종목별 손익</summary><div class="wide"><table><tr><th>종목</th><th class="n">손익</th><th class="n">매도</th></tr>${L.byStock(mine).map((x) => `<tr><td>${esc(x.name)}</td><td class="n ${tone(x.total)}">${sign(x.total)}</td><td class="n">${x.sells ? `${x.wins}/${x.sells - x.unknown} 이익` : ''}</td></tr>`).join('')}</table></div></details></section>
       <section><div class="head"><h2>거래 기록${view.month ? ` (${label(view.month)})` : ''}</h2>${view.month ? '<button class="text" data-do="month" data-k="">모두 보기</button>' : ''}</div>
       <ul class="list">${shown.slice(0, view.limit).map((t) => `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span> <b>${esc(t.name || t.code)}</b></span><b class="num">${won(L.gross(t))}</b>
@@ -193,6 +194,52 @@
       <figure id="chart"></figure><details><summary>최근 20일 표로 보기</summary><div class="wide"><table><tr><th>날짜</th><th class="n">종가</th><th class="n">60일선</th><th class="n">200일선</th></tr>${m.rows.slice(-20).reverse().map((r) => `<tr><td class="num">${r.date.slice(5).replace('-', '.')}</td><td class="n">${cnt(r.close)}</td><td class="n">${r.ma60 ? cnt(Math.round(r.ma60)) : ''}</td><td class="n">${r.ma200 ? cnt(Math.round(r.ma200)) : ''}</td></tr>`).join('')}</table></div></details>
       <p class="small">과거 시험에서 정한 기준일 뿐, 앞으로 오를지를 맞히는 신호는 아닙니다.</p></section>`;
   }
+  // 손가락이나 화살표 키로 짚은 날의 값을 보여 준다. xs: 점마다의 가로 위치
+  function crosshair(box, W, xs, text) {
+    const svg = $('svg', box), tip = $('.tip', box), cross = $('#cross', box); let at = xs.length - 1;
+    const show = (i) => {
+      at = Math.max(0, Math.min(xs.length - 1, i));
+      cross.setAttribute('x1', xs[at]); cross.setAttribute('x2', xs[at]); cross.setAttribute('visibility', 'visible');
+      tip.hidden = false; tip.innerHTML = text(at);
+      tip.style.left = Math.min(W - tip.offsetWidth, Math.max(0, xs[at] > W / 2 ? xs[at] - tip.offsetWidth - 10 : xs[at] + 10)) + 'px';
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); };
+    const move = (e) => { const x = e.clientX - svg.getBoundingClientRect().left; let near = 0; xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[near] - x)) near = i; }); show(near); };
+    svg.onpointermove = svg.onpointerdown = move; svg.onpointerleave = hide; svg.onblur = hide;
+    svg.onkeydown = (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(tip.hidden ? at : at + d); } };
+  }
+
+  /* ---------- 누적 손익 ---------- */
+  let grown = [];
+  const short = (v) => (Math.abs(v) >= 1e8 ? +(v / 1e8).toFixed(2) + '억' : Math.abs(v) >= 1e4 ? Math.round(v / 1e4).toLocaleString('ko-KR') + '만' : v.toLocaleString('ko-KR'));
+  function growthBox(rows) {
+    grown = L.growth(rows);
+    if (!grown.length) return '<p>손익이 생긴 날이 아직 없습니다.</p>';
+    const top = grown.reduce((m, x) => (x.total > m.total ? x : m)), low = grown.reduce((m, x) => (x.total < m.total ? x : m)), dot = (d) => d.replace(/-/g, '.');
+    const ends = new Map(); for (const x of grown) ends.set(x.date.slice(0, 7), { total: x.total, day: (ends.get(x.date.slice(0, 7))?.day || 0) + x.day });
+    return `<figure id="growth"></figure>
+      <dl class="stats"><div><dt>가장 많이 쌓인 날</dt><dd class="num">${sign(top.total)}<br><small>${dot(top.date)}</small></dd></div><div><dt>가장 적었던 날</dt><dd class="num">${sign(low.total)}<br><small>${dot(low.date)}</small></dd></div></dl>
+      <details><summary>달마다 표로 보기</summary><div class="wide"><table><tr><th>달</th><th class="n">그달 손익</th><th class="n">누적</th></tr>${[...ends].reverse().map(([k, v]) => `<tr><td class="num">${k.replace('-', '.')}</td><td class="n ${tone(v.day)}">${sign(v.day)}</td><td class="n">${sign(v.total)}</td></tr>`).join('')}</table></div></details>
+      <p class="small">팔아서 확정된 손익에 배당과 이자를 더하고 수수료, 세금, 낸 이자를 뺀 금액입니다. 아직 팔지 않은 종목의 평가 손익은 들어 있지 않습니다.</p>`;
+  }
+  function drawGrowth() {
+    const box = $('#growth'); if (!box) return;
+    const W = Math.max(280, box.clientWidth), H = 230, R = 62, T = 8, B = 22, time = (d) => Date.parse(d), end = today() > grown.at(-1).date && (!view.year || today().startsWith(view.year)) ? today() : grown.at(-1).date;
+    const from = time(grown[0].date) - 864e5, width = time(end) - from, X = (d) => (time(d) - from) / width * (W - R);
+    const lo = Math.min(0, ...grown.map((x) => x.total)), hi = Math.max(0, ...grown.map((x) => x.total)), raw = (hi - lo) / 4 || 1, unit = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find((k) => k * unit >= raw) * unit;
+    const min = Math.floor(lo / step) * step, max = Math.ceil(hi / step) * step, Y = (v) => T + (max - v) / (max - min) * (H - T - B);
+    const ticks = []; for (let v = min; v <= max + step / 2; v += step) ticks.push(Math.round(v));
+    // 다음 손익이 생길 때까지는 그대로이므로 계단으로 잇는다
+    const line = `M0 ${Y(0).toFixed(1)}` + grown.map((x) => `H${X(x.date).toFixed(1)}V${Y(x.total).toFixed(1)}`).join('') + `H${X(end).toFixed(1)}`;
+    const marks = [], first = new Date(from), years = width > 400 * 864e5, cur = new Date(Date.UTC(first.getUTCFullYear(), years ? 0 : first.getUTCMonth(), 1));
+    while (+cur <= time(end)) { const d = cur.toISOString().slice(0, 10), x = X(d); if (x >= 0 && x <= W - R - 14 && (!marks.length || x - marks.at(-1)[0] >= 44)) marks.push([x, years ? d.slice(0, 4) + '년' : +d.slice(5, 7) + '월']); if (years) cur.setUTCFullYear(cur.getUTCFullYear() + 1); else cur.setUTCMonth(cur.getUTCMonth() + 1); }
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" tabindex="0" aria-label="누적 손익. 마지막 ${sign(grown.at(-1).total)}. 좌우 화살표로 날짜를 옮깁니다.">
+      ${ticks.map((v) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(${v ? '--line' : '--soft'})"/><text class="axis" x="${W - R + 6}" y="${Y(v) + 4}">${short(v)}</text>`).join('')}
+      ${marks.map(([x, t]) => `<text class="axis" x="${x}" y="${H - 5}" text-anchor="${x < 16 ? 'start' : 'middle'}">${t}</text>`).join('')}
+      <path d="${line}" style="fill:none;stroke:var(--s1);stroke-width:2"/><line id="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+    crosshair(box, W, grown.map((x) => X(x.date)), (i) => `${grown[i].date.replace(/-/g, '.')}<br><b>${sign(grown[i].total)}</b> 누적<br>${sign(grown[i].day)} 그날`);
+  }
+
   function drawMarket() {
     const box = $('#chart'); if (!box) return;
     const rows = series().rows.slice(-120), W = Math.max(280, box.clientWidth), H = 230, R = 58, T = 8, B = 22;
@@ -207,17 +254,7 @@
       <svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" tabindex="0" aria-label="최근 ${rows.length}거래일의 KODEX 200과 평균선. 좌우 화살표로 날짜를 옮깁니다.">
       ${ticks.map((v) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text class="axis" x="${W - R + 6}" y="${Y(v) + 4}">${v.toLocaleString()}</text>`).join('')}${dates}
       ${[...lines].reverse().map((l) => `<path d="${path(l[0])}" style="fill:none;stroke:var(${l[2]});stroke-width:2"/>`).join('')}<line id="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
-    const svg = $('svg', box), tip = $('.tip', box), cross = $('#cross', box); let at = rows.length - 1;
-    const show = (i) => {
-      at = Math.max(0, Math.min(rows.length - 1, i)); const r = rows[at];
-      cross.setAttribute('x1', X(at)); cross.setAttribute('x2', X(at)); cross.setAttribute('visibility', 'visible');
-      tip.hidden = false; tip.innerHTML = r.date.replace(/-/g, '.') + lines.map((l) => (r[l[0]] ? `<br>${l[0] === 'close' ? '<b>' : ''}${won(r[l[0]])}${l[0] === 'close' ? '</b>' : ''} ${l[1]}` : '')).join('');
-      tip.style.left = Math.min(W - tip.offsetWidth, Math.max(0, X(at) > W / 2 ? X(at) - tip.offsetWidth - 10 : X(at) + 10)) + 'px';
-    };
-    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); };
-    const move = (e) => show(Math.round((e.clientX - svg.getBoundingClientRect().left) / (W - R) * (rows.length - 1)));
-    svg.onpointermove = svg.onpointerdown = move; svg.onpointerleave = hide; svg.onblur = hide;
-    svg.onkeydown = (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(tip.hidden ? at : at + d); } };
+    crosshair(box, W, rows.map((_, i) => X(i)), (i) => { const r = rows[i]; return r.date.replace(/-/g, '.') + lines.map((l) => (r[l[0]] ? `<br>${l[0] === 'close' ? '<b>' : ''}${won(r[l[0]])}${l[0] === 'close' ? '</b>' : ''} ${l[1]}` : '')).join(''); });
   }
 
   /* ---------- 모의투자 ---------- */
@@ -407,6 +444,8 @@
       if ((data.holdings.length > 1 && !holdings.length) || (data.accounts.length > 1 && !accounts.length)) throw new Error('마지막 계좌는 구글 시트에서 직접 지워 주세요.');
       await save({ accounts, holdings }); }),
     dropTrade: (el) => confirmed(el, '한 번 더 누르면 지웁니다') && run(el, () => save({ trades: data.trades.filter((t) => t.id !== $('form', dialog).dataset.id) })),
+    // 누적은 처음부터 보는 것이 기본이다. 기간을 고르면 그 해만 쌓아 본다
+    sum: (el) => { view.sum = el.dataset.k; view.month = ''; if (view.sum) view.year = ''; render(); },
     month: (el) => { view.month = view.month === el.dataset.k ? '' : el.dataset.k; view.limit = 60; render(); }, more: () => { view.limit += 100; render(); },
     copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = '복사했습니다'; } catch { el.textContent = '복사가 막혀 있습니다'; } },
   };
@@ -440,7 +479,7 @@
   });
   $('#refresh').onclick = refresh; $('#settings').onclick = settings;
   addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
-  let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if ($('#chart')) drawMarket(); } });
+  let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; drawMarket(); drawGrowth(); } });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !dialog.open) refresh(); });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   view.year = today().slice(0, 4);
