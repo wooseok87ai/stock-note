@@ -13,7 +13,7 @@ fi
 mkdir -p "$APP"
 cp "$HERE/note_sync.py" "$APP/"
 cd "$HOME_DIR"
-if [ $# -gt 0 ]; then exec "$PY" "$APP/note_sync.py" "$1"; fi
+if [ $# -gt 0 ]; then exec "$PY" "$APP/note_sync.py" "$@"; fi
 RESULT=0
 if [ -f "$HOME_DIR/note.json" ]; then
   "$PY" "$APP/note_sync.py" run || RESULT=$?
