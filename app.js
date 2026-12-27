@@ -122,8 +122,8 @@
     const label = (k) => (k.length === 7 ? +k.slice(5) + '월' : k + '년');
     return `<section>${buttons}<div class="filter"><label>기간<select data-view="year"><option value="">전체</option>${years.map((y) => `<option ${y === view.year ? 'selected' : ''} value="${y}">${y}년</option>`).join('')}</select></label>
       <label>계좌<select data-view="account"><option value="">전체</option>${[...new Set(data.trades.map((t) => t.account))].map((a) => `<option ${a === view.account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
-      <p class="soft">수수료와 세금을 뺀 손익</p><p class="big num ${tone(s.total)}">${sign(s.total)}</p>
-      <dl class="stats"><div><dt>매도 손익</dt><dd class="num">${sign(s.pnl)}</dd></div><div><dt>배당과 이자</dt><dd class="num">${sign(s.dividend + s.interest)}</dd></div><div><dt>수수료와 세금</dt><dd class="num">${won(s.fee + s.tax)}</dd></div>
+      <p class="soft">수수료, 세금, 이자를 뺀 손익</p><p class="big num ${tone(s.total)}">${sign(s.total)}</p>
+      <dl class="stats"><div><dt>매도 손익</dt><dd class="num">${sign(s.pnl)}</dd></div><div><dt>받은 배당과 이자</dt><dd class="num">${sign(s.dividend + s.interest)}</dd></div>${s.paid ? `<div><dt>낸 신용 이자 등</dt><dd class="num">${sign(-s.paid)}</dd></div>` : ''}<div><dt>수수료와 세금</dt><dd class="num">${won(s.fee + s.tax)}</dd></div>
       <div><dt>이익 본 매도</dt><dd class="num">${s.sells - s.unknown ? `${s.sells - s.unknown}번 중 ${s.wins}번` : '없음'}</dd></div></dl>
       ${s.unknown ? `<p class="small" style="margin-top:12px">매도 ${s.unknown}건은 산 기록이 없거나 모자라 손익에서 뺐습니다. 더 오래된 거래내역을 넣으면 계산됩니다.</p>` : ''}</section>
       <section><h2>${view.year ? '월별' : '연도별'} 손익</h2><div class="bars" style="margin-top:12px;--z:${z}%">${bars.map(([k, v]) => `<button data-do="month" data-k="${k}" aria-pressed="${view.month === k}">${label(k)}</button><div class="plot"><i style="left:${v < 0 ? z + v / span * 100 : z}%;width:${Math.abs(v) / span * 100}%;background:var(--${v < 0 ? 'down' : 'up'})"></i></div><span class="num ${tone(v)}" style="text-align:right">${sign(v)}</span>`).join('')}</div></section>

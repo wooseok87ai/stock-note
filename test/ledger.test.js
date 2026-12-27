@@ -44,3 +44,9 @@ test('이동평균선', () => {
   const m = L.market(Array.from({ length: 210 }, (_, i) => ({ date: String(1000 + i), close: i + 1 })));
   assert.equal(m.last.ma60, (151 + 210) / 2); assert.equal(m.last.ma200, (11 + 210) / 2); assert.equal(m.rows[198].ma200, null);
 });
+
+test('받은 이자와 낸 신용 이자를 나눠 센다', () => {
+  const t = (type, amount, tax = 0) => ({ date: '2026-12-01', account: '일반', type, amount, tax });
+  const s = L.summarize([t('배당', 100, 15), t('이자', 30), t('이자', -500)]);
+  assert.deepEqual([s.dividend, s.interest, s.paid, s.total], [85, 30, 500, -385]);
+});
