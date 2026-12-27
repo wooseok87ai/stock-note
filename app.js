@@ -49,6 +49,8 @@
     const debt = -sum('value', held.filter((h) => h.qty < 0));      // iMac이 빌린 돈을 수량 -1인 줄로 보낸다
     return { a, held, live, cash, debt, missing: live.length - known.length, total: cash + sum('value') - debt, today: sum('today'), gain: sum('gain'), cost: sum('cost', known.filter((h) => h.gain !== null)) };
   }
+  // iMac이 보낸 외화 현금 줄이면 그 단위(달러, 엔)
+  const coin = (h) => (h.code ? '' : /^(\S+) 예수금$/.exec(h.name)?.[1] || '');
   function plan(a) {
     const x = account(a), band = (a.band ?? 5) / 100, items = itemsOf(a, x);
     return { x, band, r: Rebalance.plan({ cash: x.cash, band, items }) };
@@ -121,9 +123,9 @@
       <p><b class="num">${won(x.total)}</b> <span class="num ${tone(x.today)}">오늘 ${sign(x.today)}</span></p>
       ${x.a.autoNote ? `<p class="small">iMac 알림: ${esc(x.a.autoNote)}</p>` : ''}
       <ul class="list">${x.live.sort((p, q) => (q.value || 0) - (p.value || 0)).map((h) => `<li><div class="item"><b>${esc(h.name || h.code)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b>
-        <small class="num">${cnt(h.qty)}주, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)} (${pct(h.gain / h.cost)})`}</small></div>
+        <small class="num">${coin(h) ? `${cnt(h.qty)}${coin(h)}, 1${coin(h)}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원` : `${cnt(h.qty)}주, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}` : ''}`}</small><small class="num ${h.gain === null || coin(h) ? '' : tone(h.gain)}">${h.gain === null || coin(h) ? '' : `${sign(h.gain)} (${pct(h.gain / h.cost)})`}</small></div>
         ${h.value === null || !(x.total > 0) ? '' : `<div class="track" role="img" aria-label="계좌의 ${(h.value / x.total * 100).toFixed(1)}%"><i style="width:${(h.value / x.total * 100).toFixed(1)}%"></i></div>`}</li>`).join('')}
-        <li><div class="item"><b>현금</b><b class="num">${won(x.cash)}</b><small>계좌의 ${x.total > 0 ? (x.cash / x.total * 100).toFixed(1) : 0}%</small><span></span></div></li>
+        <li><div class="item"><b>${x.live.some(coin) ? '원화 현금' : '현금'}</b><b class="num">${won(x.cash)}</b><small>계좌의 ${x.total > 0 ? (x.cash / x.total * 100).toFixed(1) : 0}%</small><span></span></div></li>
         ${x.debt ? `<li><div class="item"><b>신용으로 빌린 돈</b><b class="num">-${won(x.debt)}</b><small>계좌 금액에서 뺐습니다</small><span></span></div></li>` : ''}</ul>${x.a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(x.a.name)}" data-fill="">입금과 매매 적기</button>`}</section>`).join('')}
       <section><button data-do="editAccount" data-name="">계좌 만들기</button></section>`;
   }
