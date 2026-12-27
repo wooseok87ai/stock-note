@@ -51,3 +51,13 @@ test('모의투자 자료를 그대로 돌려준다', () => {
   const s = fake(); sync(s, [], { paper: { last: '2026-12-24', books: [] } });
   assert.equal(s.post({ key: s.app, action: 'get' }).paper.last, '2026-12-24');
 });
+
+test('신용으로 산 것과 현금으로 산 것은 따로 두고, 목표 비중은 현금 쪽에만 남긴다', () => {
+  const s = fake(), h = (name, qty) => ({ code: '005930', name, qty, avg: 100, manual: 120 });
+  sync(s, [{ name: '일반', holdings: [h('삼성전자', 3)], cash: 0 }]);
+  const d = s.post({ key: s.app, action: 'get' });
+  d.holdings[0].target = 100;
+  assert.equal(s.post({ key: s.app, action: 'put', revs: d.revs, tables: { holdings: d.holdings } }).ok, true);
+  sync(s, [{ name: '일반', holdings: [h('삼성전자 (신용)', 2), h('삼성전자', 3), { code: '', name: '신용으로 빌린 돈', qty: -1, avg: 150, manual: 150 }], cash: 0 }]);
+  assert.deepEqual(s.post({ key: s.app, action: 'get' }).holdings.map((x) => [x.name, x.qty, x.target]), [['삼성전자 (신용)', 2, null], ['삼성전자', 3, 100], ['신용으로 빌린 돈', -1, null]]);
+});

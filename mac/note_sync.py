@@ -29,8 +29,14 @@ from nhplug import NhplugError, call, load_env, status_of
 HOME = Path.home() / "StockData"
 AGENT = "local.stockdata.note"
 TRADES, ASSETS, BALANCE = "/common/inquiry/v1/totalTransaction", "/krstock/inquiry/v1/assetStatus", "/krstock/inquiry/v1/balance"
-# 이 프로그램이 부를 수 있는 주소는 조회용 네 개뿐이다.
-ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE}
+OVERSEAS = "/gbstock/inquiry/v1/balance"
+# 이 프로그램이 부를 수 있는 주소는 조회용 다섯 개뿐이다.
+ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS}
+NATIONS = {"200": "미국", "070": "일본", "120": "홍콩", "160": "상해", "170": "심천"}
+CURRENCIES = {"USD", "JPY", "HKD", "CNY", "EUR", "GBP"}
+FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
+READ_VERSION = 2           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
+DEBT = "신용으로 빌린 돈"    # 앱(app.js)은 수량이 음수인 줄을 빚으로 본다
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
 
@@ -104,27 +110,86 @@ def kind(text) -> str:
     return "기타"
 
 
+def owed(text) -> bool:
+    """받은 이자가 아니라 빌린 돈에 낸 이자인지. lib/importer.js의 owed와 같은 규칙."""
+    return bool(re.search("(신용|융자|대출|대주|미수|연체).*이자|연체료", re.sub(r"\s", "", str(text or ""))))
+
+
 def parse_trades(rows: list[dict]) -> tuple[list[dict], int]:
-    """거래 목록과 원화가 아니어서 뺀 건수. 상대방 이름과 계좌 표시는 읽지 않는다."""
-    out, foreign = [], 0
+    """거래 목록과 모르는 통화여서 뺀 건수. 외화 거래에는 cur를 붙여 둔다. 상대방 이름과 계좌 표시는 읽지 않는다."""
+    out, unknown = [], 0
     for r in rows:
-        when, what = day(r.get("ral_trd_dt")) or day(r.get("trd_dt")), kind(r.get("sps_cd_krl_anm"))
+        text, cur = r.get("sps_cd_krl_anm"), "" if won(r.get("cur_cd")) else str(r.get("cur_cd")).strip().upper().replace("CNH", "CNY")
+        when, what = day(r.get("ral_trd_dt")) or day(r.get("trd_dt")), "이자" if owed(text) else kind(text)
         if not when or not what:
             continue
-        if not won(r.get("cur_cd")):
-            foreign += 1
+        if what in ("매수", "매도") and not str(r.get("iem_nm") or "").strip() and not str(r.get("iem_cd") or "").strip() or re.search("환전|외화매[수도]", str(text or "")):
+            continue                            # 돈을 바꾼 것은 종목을 사고판 것이 아니다
+        if cur and cur not in CURRENCIES:
+            unknown += 1
             continue
         qty, price, amount = num(r.get("trd_qty")), num(r.get("trd_uit_pr")), num(r.get("trd_amt"))
         stock = what in ("매수", "매도", "입고", "출고")
+        if cur and stock and qty * price > 0:
+            amount = qty * price                # 외화 거래의 거래금액은 어느 통화인지 문서에 없어 단가로 구한다
         if stock and qty <= 0 or not stock and not amount and not num(r.get("int_amt")):
             continue
         named = stock or what == "배당"
-        out.append({"date": when, "type": what, "code": code_of(r.get("iem_cd")) if named else "",
+        paid = num(r.get("int_amt")) + num(r.get("rvb_odu_fee")) if what == "매도" else 0      # 신용으로 산 것을 팔 때 낸 이자
+        # 상해 종목 600519처럼 한국 코드와 모양이 같은 것이 있어, 해외 종목은 코드 없이 이름으로 묶는다
+        out.append({"date": when, "type": what, "code": code_of(r.get("iem_cd")) if named and not cur else "",
                     "name": str(r.get("iem_nm") or "").strip() if named else "",
                     "qty": tidy(qty) if stock else 0, "price": tidy(price) if stock else 0,
-                    "amount": tidy(abs(amount) or (qty * price if stock else abs(num(r.get("int_amt"))))),
-                    "fee": tidy(num(r.get("trd_orn_fee"))), "tax": tidy(num(r.get("tax_sum")))})
-    return out, foreign
+                    "amount": tidy((-1 if owed(text) else 1) * (abs(amount) or (qty * price if stock else abs(num(r.get("int_amt")))))),
+                    "fee": tidy(num(r.get("trd_orn_fee")) + paid), "tax": tidy(num(r.get("tax_sum"))), **({"cur": cur} if cur else {})})
+    return out, unknown
+
+
+def fetch_rates(cur: str, start: date, end: date) -> dict[str, float]:
+    """1외화가 몇 원인지 날짜별로. 주말과 휴일은 빠져 있다. 긴 기간은 주 단위로 줄어들 수 있어 1년씩 나눠 받는다."""
+    out = {}
+    while start <= end:
+        to = min(end, start + timedelta(days=360))
+        try:
+            res = requests.get(FX_URL.format(start, to), params={"base": cur, "symbols": "KRW"}, timeout=30)
+            res.raise_for_status()
+            out |= {d: float(v["KRW"]) for d, v in res.json()["rates"].items()}
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as e:
+            raise SyncError(f"환율을 받지 못했습니다 ({type(e).__name__}). 다음에 다시 시도합니다") from None
+        start = to + timedelta(days=1)
+    return out
+
+
+def to_won(trades: list[dict], home: Path) -> list[dict]:
+    """외화 거래를 그날 환율의 원화로 바꾼다. 한 번 쓴 환율은 저장해, 다시 읽어도 금액이 바뀌지 않게 한다."""
+    path = home / "fx.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        saved = {}
+    need: dict[str, set] = {}
+    for t in trades:
+        if t.get("cur") and t["date"] not in saved.get(t["cur"], {}):
+            need.setdefault(t["cur"], set()).add(t["date"])
+    for cur, days in need.items():
+        rates = fetch_rates(cur, date.fromisoformat(min(days)) - timedelta(days=10), date.fromisoformat(max(days)))
+        for d in days:
+            near = max((x for x in rates if x <= d), default="")
+            if not near or date.fromisoformat(d) - date.fromisoformat(near) > timedelta(days=10):
+                raise SyncError(f"{d}의 {cur} 환율이 없습니다")
+            saved.setdefault(cur, {})[d] = rates[near]
+    if need:
+        temp = home / "fx.tmp"
+        temp.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
+        os.replace(temp, path)
+    out = []
+    for t in trades:
+        t, cur = dict(t), t.get("cur")
+        t.pop("cur", None)
+        if cur:
+            t |= {k: round(t[k] * saved[cur][t["date"]], 2) for k in ("price", "amount", "fee", "tax")}
+        out.append(t)
+    return out
 
 
 def trade_body(act_no: str, start: date, end: date) -> dict:
@@ -137,7 +202,7 @@ def asset_body(act_no: str) -> dict:
 
 
 def fetch_trades(act_no: str, start: date, end: date) -> tuple[list[dict], date, str, int]:
-    """새 기간부터 1년씩 거꾸로 읽는다. 오래된 기간이 안 되면 읽은 데까지만 돌려준다."""
+    """새 기간부터 1년씩 거꾸로 읽는다. 오래된 기간이 안 되면 읽은 데까지만 돌려준다. 마지막 값은 모르는 통화여서 뺀 건수."""
     out, reached, note, foreign, to = [], end, "", 0, end
     while to >= start:
         since = max(start, to - timedelta(days=364))
@@ -156,33 +221,74 @@ def fetch_trades(act_no: str, start: date, end: date) -> tuple[list[dict], date,
     return out, reached, note, foreign
 
 
-def fetch_assets(act_no: str) -> tuple[list[dict], float, int]:
-    pages = ask(ASSETS, asset_body(act_no))
-    head = next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), None)
-    if not isinstance(head, dict):
-        raise SyncError(f"잔고가 없는 응답입니다: {status_of(pages[0])[1] or '메시지 없음'}")
-    held, foreign = [], 0
-    for r in (r for p in pages for r in (p.get("Output_1") or [])):
-        qty = num(r.get("itg_bnc_qty"))
-        if qty <= 0:
-            continue
-        if not won(r.get("cur_cd")):
-            foreign += 1
-            continue
-        # 펀드처럼 구글에 시세가 없는 상품은 증권사 평가금액으로 1단위 값을 구해 보낸다
-        held.append({"code": code_of(r.get("iem_cd")), "name": str(r.get("iem_nm") or "").strip(), "qty": tidy(qty),
-                     "avg": tidy(num(r.get("byn_amt")) / qty or num(r.get("phs_pr"))), "manual": tidy(num(r.get("eal_amt")) / qty)})
-    merged: dict[str, dict] = {}
-    for h in held:              # 같은 종목이 여러 줄이면 합친다
-        k = h["code"] or h["name"]
+def borrowed(r: dict) -> str:
+    """잔고 한 줄이 빌린 돈으로 산 것이면 이름 뒤에 붙일 말."""
+    text = str(r.get("bnc_tp_dit_cd_nm") or "")
+    if "담보" in text:
+        return " (담보대출)"
+    return " (신용)" if num(r.get("lon_bnc_amt")) > 0 or re.search("신용|융자", text) else ""
+
+
+def merge_held(held: list[dict]) -> list[dict]:
+    """같은 종목이 여러 줄이면 합친다. 신용으로 산 것은 이름이 달라 현금으로 산 것과 따로 남는다."""
+    merged: dict[tuple, dict] = {}
+    for h in held:
+        k = (h["code"] or h["name"], h["name"].endswith((" (신용)", " (담보대출)")) and h["name"])
         if k in merged:
             a, total = merged[k], merged[k]["qty"] + h["qty"]
             a["avg"] = tidy((a["avg"] * a["qty"] + h["avg"] * h["qty"]) / total)
             a["manual"] = tidy((a["manual"] * a["qty"] + h["manual"] * h["qty"]) / total)
             a["qty"] = tidy(total)
         else:
-            merged[k] = h
-    return list(merged.values()), tidy(num(head.get("nxt2_dd_dca", head.get("dca")))), foreign
+            merged[k] = dict(h)
+    return list(merged.values())
+
+
+def fetch_overseas(act_no: str) -> tuple[list[dict], list[str]]:
+    """해외 종목. 평균 단가와 현재가는 증권사가 원화로 바꾼 값이다. 읽지 못한 나라가 있으면 함께 돌려준다."""
+    held, failed = [], []
+    for nation, label in NATIONS.items():
+        try:
+            pages = ask(OVERSEAS, {"act_no": act_no, "qut_iqr_dit_cd": "9", "fc_sec_trd_nat_cd": nation, "cur_cd": "KRW", "xns_dit_cd": "0"})
+        except NhplugError as e:
+            failed.append(f"{label}: {e}")
+            continue
+        for r in (r for p in pages for r in (p.get("Output_1") or [])):
+            qty = num(r.get("cns_bse_bnc_qty"))
+            if qty > 0:
+                held.append({"code": "", "name": str(r.get("iem_nm") or r.get("iem_cd") or "").strip(), "qty": tidy(qty),
+                             "avg": tidy(num(r.get("krw_abk_amt")) / qty or num(r.get("krw_avg_phs_pr"))), "manual": tidy(num(r.get("krw_eal_amt")) / qty)})
+    return merge_held(held), failed
+
+
+def fetch_assets(act_no: str, overseas: bool = False) -> tuple[list[dict], float]:
+    """가진 종목과 현금. 빌린 돈이 있으면 수량 -1인 줄로 넣는다. overseas는 해외 거래를 한 적이 있는 계좌인지."""
+    pages = ask(ASSETS, asset_body(act_no))
+    head = next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), None)
+    if not isinstance(head, dict):
+        raise SyncError(f"잔고가 없는 응답입니다: {status_of(pages[0])[1] or '메시지 없음'}")
+    held, foreign, loan = [], set(), 0.0
+    for r in (r for p in pages for r in (p.get("Output_1") or [])):
+        qty = num(r.get("itg_bnc_qty"))
+        if qty <= 0:
+            continue
+        if not won(r.get("cur_cd")):
+            foreign.add(str(r.get("iem_nm") or "").strip())
+            continue
+        loan += num(r.get("lon_bnc_amt"))
+        # 펀드처럼 구글에 시세가 없는 상품은 증권사 평가금액으로 1단위 값을 구해 보낸다
+        held.append({"code": code_of(r.get("iem_cd")), "name": str(r.get("iem_nm") or "").strip() + borrowed(r), "qty": tidy(qty),
+                     "avg": tidy(num(r.get("byn_amt")) / qty or num(r.get("phs_pr"))), "manual": tidy(num(r.get("eal_amt")) / qty)})
+    held = merge_held(held)
+    if overseas or foreign:
+        more, failed = fetch_overseas(act_no)
+        if len(more) < len(foreign) or len(failed) == len(NATIONS):
+            raise SyncError("해외 종목을 다 읽지 못해 시트의 잔고를 그대로 둡니다" + (f" ({failed[0]})" if failed else ""))
+        held += more
+    loan = loan or num(head.get("fnn_amt"))
+    if loan > 0:
+        held.append({"code": "", "name": DEBT, "qty": -1, "avg": tidy(loan), "manual": tidy(loan)})
+    return held, tidy(num(head.get("nxt2_dd_dca", head.get("dca"))) + num(head.get("krw_tsl_fc_dca")))
 
 
 # ---------------------------------------------------------------- 모의투자
@@ -264,7 +370,7 @@ def cmd_setup(args) -> int:
     for a in accounts:
         no = str(a["acct_no"]).strip()
         try:
-            held, _, _ = fetch_assets(no)
+            held, _ = fetch_assets(no)
             hint = ", ".join(h["name"] for h in held[:3]) or "가진 종목 없음"
         except (NhplugError, SyncError) as e:
             hint = f"잔고를 읽지 못함: {e}"
@@ -305,6 +411,24 @@ def cmd_check(args) -> int:
               + f", 서버 말: {str(status_of(pages[0])[1] or '없음').replace(no, '****')}")
         return rows
 
+    def compare(no: str, overseas: bool) -> None:
+        """앱이 보여 줄 순자산이 증권사가 계산한 순자산과 맞는지 비율로만 알려 준다."""
+        try:
+            pages = ask(ASSETS, asset_body(no))
+            held, cash = fetch_assets(no, overseas)
+        except (NhplugError, SyncError) as e:
+            print(f"  순자산 비교: 실패, {str(e).replace(no, '****')}")
+            return
+        kinds: dict[str, int] = {}
+        for r in (r for p in pages for r in (p.get("Output_1") or [])):
+            k = f"{str(r.get('bnc_tp_dit_cd_nm') or '').strip() or '이름 없음'}{'' if won(r.get('cur_cd')) else ' 해외'}{' 대출 있음' if num(r.get('lon_bnc_amt')) else ''}"
+            kinds[k] = kinds.get(k, 0) + 1
+        head = next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), {})
+        mine, theirs = cash + sum(h["qty"] * h["manual"] for h in held), num(head.get("nas_amt"))
+        print(f"  잔고 종류: {', '.join(f'{k} {n}줄' for k, n in kinds.items()) or '없음'}")
+        print(f"  빌린 돈 칸: 융자 {'있음' if num(head.get('fnn_amt')) else '0'}, 대출 {'있음' if num(head.get('lon_amt')) else '0'}, 외화예수금 {'있음' if num(head.get('krw_tsl_fc_dca')) else '0'}")
+        print("  순자산 비교: " + (f"앱 계산이 증권사보다 {(mine / theirs - 1) * 100:+.2f}%" if theirs else "증권사 값이 0"))
+
     accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or [])]
     print(f"API가 알려 준 계좌 {len(accounts)}개")
     for i, a in enumerate(accounts, 1):
@@ -320,14 +444,18 @@ def cmd_check(args) -> int:
             since = max(start, to - timedelta(days=364))
             rows += tell(f"거래 {since}~{to}", TRADES, trade_body(no, since, to), no)
             to = since - timedelta(days=1)
+        compare(no, any(not won(r.get("cur_cd")) for r in rows))
         groups: dict[tuple, int] = {}
         for r in rows:
-            foreign, what = not won(r.get("cur_cd")), kind(r.get("sps_cd_krl_anm"))
-            if foreign or what == "기타":
-                k = (str(r.get("cur_cd")).strip() if foreign else "원화", what or "취소", str(r.get("sps_cd_krl_anm") or "").strip(), "수량 있음" if num(r.get("trd_qty")) else "수량 없음")
-                groups[k] = groups.get(k, 0) + 1
-        for (cur, what, text, qty), n in sorted(groups.items(), key=lambda x: -x[1]):
-            print(f"    따로 볼 거래: {cur}, {what}, \"{text}\", {qty}, {n}건")
+            foreign, what, qty, amount = not won(r.get("cur_cd")), kind(r.get("sps_cd_krl_anm")), num(r.get("trd_qty")), num(r.get("trd_amt"))
+            product = qty * num(r.get("trd_uit_pr"))
+            marks = ["수량 있음" if qty else "수량 없음"] + (["이자 있음"] if num(r.get("int_amt")) else [])
+            if foreign and product and not 0.9 < amount / product < 1.1:
+                marks.append("거래금액이 단가×수량과 다름")
+            k = (str(r.get("cur_cd")).strip() if foreign else "원화", what or "취소", str(r.get("sps_cd_krl_anm") or "").strip(), ", ".join(marks))
+            groups[k] = groups.get(k, 0) + 1
+        for (cur, what, text, marks), n in sorted(groups.items(), key=lambda x: -x[1]):
+            print(f"    거래 종류: {cur}, {what}, \"{text}\", {marks}, {n}건")
     print("\n확인이 끝났습니다. 이 화면에는 금액과 계좌번호가 없으니 그대로 붙여넣으셔도 됩니다.")
     return 0
 
@@ -336,24 +464,26 @@ def cmd_run(args) -> int:
     conf, today, accounts, failed = load_conf(args.home), date.today(), [], False
     for a in conf["accounts"]:
         item, notes = {"name": a["name"]}, []
-        start = date.fromisoformat(a["done"]) - timedelta(days=OVERLAP_DAYS) if a.get("done") else date.fromisoformat(a["since"])
+        again = a.get("done") and a.get("version") == READ_VERSION
+        start = date.fromisoformat(a["done"]) - timedelta(days=OVERLAP_DAYS) if again else date.fromisoformat(a["since"])
         try:
-            trades, reached, note, foreign = fetch_trades(a["no"], start, today)
+            trades, reached, note, unread = fetch_trades(a["no"], start, today)
+            overseas = sum("cur" in t for t in trades)
+            a["overseas"] = bool(overseas or a.get("overseas"))
+            trades = to_won(trades, args.home)
             item |= {"trades": trades, "from": reached.isoformat(), "to": today.isoformat()}
             if note:
                 notes.append(note)
-            if foreign:
-                notes.append(f"원화가 아닌 거래 {foreign}건은 뺐습니다")
+            if unread:
+                notes.append(f"환율을 모르는 통화의 거래 {unread}건은 뺐습니다")
             unknown = sum(t["type"] == "기타" for t in trades)
-            print(f"{a['name']}: 거래 {len(trades)}건 ({reached} ~ {today})" + (f", 종류를 모르는 것 {unknown}건" if unknown else ""))
+            print(f"{a['name']}: 거래 {len(trades)}건 ({reached} ~ {today})" + (f", 해외 {overseas}건 포함" if overseas else "") + (f", 종류를 모르는 것 {unknown}건" if unknown else ""))
         except (NhplugError, SyncError) as e:
             failed = True
             notes.append(f"거래내역 조회 실패: {e}")
         try:
-            item["holdings"], item["cash"], foreign_held = fetch_assets(a["no"])
-            if foreign_held:
-                notes.append(f"해외 종목 {foreign_held}개는 뺐습니다")
-            print(f"{a['name']}: 가진 종목 {len(item['holdings'])}개")
+            item["holdings"], item["cash"] = fetch_assets(a["no"], bool(a.get("overseas")))
+            print(f"{a['name']}: 가진 종목 {sum(h['qty'] > 0 for h in item['holdings'])}개" + (", 빌린 돈 있음" if any(h["qty"] < 0 for h in item["holdings"]) else ""))
         except (NhplugError, SyncError) as e:
             failed = True
             notes.append(f"잔고 조회 실패: {e}")
@@ -369,7 +499,7 @@ def cmd_run(args) -> int:
     out = send(conf, {"action": "sync", "accounts": accounts, "paper": paper})
     for a, item in zip(conf["accounts"], accounts):
         if "trades" in item:
-            a["done"] = today.isoformat()
+            a["done"], a["version"] = today.isoformat(), READ_VERSION
     save_conf(args.home, conf)
     print(f"구글 시트에 적었습니다. 새 거래 {out.get('added', 0)}건, 모의투자 {'포함' if paper else '없음'}. ({datetime.now():%Y-%m-%d %H:%M})")
     return 1 if failed else 0

@@ -28,7 +28,7 @@ def test_parse_trades_drops_people_and_foreign():
     rows = [ROW, {**ROW, "cur_cd": "USD"}, {**ROW, "sps_cd_krl_anm": "매수취소"},
             {**ROW, "sps_cd_krl_anm": "이체입금", "iem_nm": "", "iem_cd": "", "trd_qty": 0, "trd_amt": 5000}]
     out, foreign = n.parse_trades(rows)
-    assert foreign == 1 and len(out) == 2
+    assert foreign == 0 and [t.get("cur") for t in out] == [None, "USD", None] and out.pop(1)["code"] == ""
     assert (out[0]["date"], out[0]["type"], out[0]["code"], out[0]["amount"]) == ("2026-12-24", "매수", "005930", 200)
     assert out[1]["type"] == "입금" and "홍길동" not in json.dumps(out, ensure_ascii=False) and "12345678901" not in json.dumps(out)
 
@@ -54,10 +54,66 @@ def test_assets_merge_and_fund_price(monkeypatch):
         {"iem_cd": "102110", "iem_nm": "TIGER 200", "itg_bnc_qty": 10, "byn_amt": 1000, "eal_amt": 1200, "cur_cd": "KRW"},
         {"iem_cd": "102110", "iem_nm": "TIGER 200", "itg_bnc_qty": 10, "byn_amt": 2000, "eal_amt": 1200, "cur_cd": "KRW"},
         {"iem_cd": "KR5101A1B2C3", "iem_nm": "테마펀드", "itg_bnc_qty": 1000, "byn_amt": 1000000, "eal_amt": 1500000, "cur_cd": ""},
-        {"iem_cd": "AAPL", "iem_nm": "애플", "itg_bnc_qty": 1, "byn_amt": 1, "eal_amt": 1, "cur_cd": "USD"}]}
+        {"iem_cd": "102110", "iem_nm": "TIGER 200", "itg_bnc_qty": 5, "byn_amt": 1000, "eal_amt": 600, "lon_bnc_amt": 700, "cur_cd": "KRW"}]}
     monkeypatch.setattr(n, "call", lambda *a, **k: (page, meta()))
-    held, cash, foreign = n.fetch_assets("1")
-    assert cash == 900 and foreign == 1 and [(h["name"], h["qty"], h["avg"], h["manual"]) for h in held] == [("TIGER 200", 20, 150, 120), ("테마펀드", 1000, 1000, 1500)]
+    held, cash = n.fetch_assets("1")
+    assert cash == 900 and [(h["name"], h["qty"], h["avg"], h["manual"]) for h in held] == [
+        ("TIGER 200", 20, 150, 120), ("테마펀드", 1000, 1000, 1500), ("TIGER 200 (신용)", 5, 200, 120), (n.DEBT, -1, 700, 700)]
+
+
+def test_overseas_holdings(monkeypatch):
+    broken = []
+
+    def fake(path, body, **k):
+        if path == n.ASSETS:
+            return {"Output_0": {"nxt2_dd_dca": 100, "krw_tsl_fc_dca": 50}, "Output_1": [{"iem_nm": "애플", "itg_bnc_qty": 2, "cur_cd": "USD"}]}, meta()
+        if broken or body["fc_sec_trd_nat_cd"] == "170":
+            raise NhplugError("권한 없음", category="http")
+        return {"Output_1": [{"iem_nm": "애플", "cns_bse_bnc_qty": 2, "krw_abk_amt": 400, "krw_eal_amt": 600}] if body["fc_sec_trd_nat_cd"] == "200" else []}, meta()
+    monkeypatch.setattr(n, "call", fake)
+    assert n.fetch_assets("1") == ([{"code": "", "name": "애플", "qty": 2, "avg": 200, "manual": 300}], 150)
+    broken.append(1)
+    with pytest.raises(n.SyncError, match="그대로 둡니다"):      # 못 읽은 종목이 시트에서 사라지지 않게 한다
+        n.fetch_assets("1")
+
+
+def test_to_won_keeps_used_rate(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(n, "fetch_rates", lambda cur, a, b: asked.append((cur, a, b)) or {"2026-12-24": 1300.0})
+    rows, _ = n.parse_trades([{**ROW, "cur_cd": "USD", "ral_trd_dt": "20261226", "trd_amt": 999, "iem_nm": "애플", "iem_cd": "AAPL"}, ROW,
+                              {**ROW, "cur_cd": "USD", "iem_nm": "", "iem_cd": "", "sps_cd_krl_anm": "외화매수"}])
+    first = n.to_won(rows, tmp_path)
+    assert len(first) == 2 and (first[0]["price"], first[0]["amount"], first[0]["fee"]) == (130000, 260000, 1300) and first[1]["amount"] == 200
+    assert not any("cur" in t for t in first) and asked == [("USD", date(2026, 12, 16), date(2026, 12, 26))]
+    assert n.to_won(rows, tmp_path) == first and len(asked) == 1
+
+
+def test_rates_are_read_by_year(monkeypatch):
+    urls = []
+
+    def get(url, params, timeout):
+        urls.append((url, params))
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"rates": {url[-10:]: {"KRW": 1200}}})
+    monkeypatch.setattr(n.requests, "get", get)
+    assert len(n.fetch_rates("USD", date(2020, 1, 1), date(2021, 6, 1))) == 2 and urls[0][1] == {"base": "USD", "symbols": "KRW"}
+
+
+def test_loan_interest_is_a_cost():
+    rows, _ = n.parse_trades([{**ROW, "sps_cd_krl_anm": "신용이자", "iem_nm": "", "iem_cd": "", "trd_qty": 0, "trd_amt": 50},
+                              {**ROW, "sps_cd_krl_anm": "예탁금이용료", "iem_nm": "", "iem_cd": "", "trd_qty": 0, "trd_amt": 30},
+                              {**ROW, "sps_cd_krl_anm": "신용상환매도", "int_amt": 7}])
+    assert [(t["type"], t["amount"], t["fee"]) for t in rows] == [("이자", -50, 1), ("이자", 30, 1), ("매도", 200, 8)]
+
+
+def test_old_setup_is_read_again_from_the_start(monkeypatch, tmp_path):
+    starts = []
+    n.save_conf(tmp_path, {"url": "u", "key": "k", "accounts": [{"no": "1", "name": "일반", "since": "2020-01-01", "done": date.today().isoformat()}]})
+    monkeypatch.setattr(n, "fetch_trades", lambda no, start, end: starts.append(start) or ([], start, "", 0))
+    monkeypatch.setattr(n, "fetch_assets", lambda *a: ([], 0))
+    monkeypatch.setattr(n, "send", lambda *a: {"ok": True})
+    for _ in range(2):
+        assert n.cmd_run(SimpleNamespace(home=tmp_path)) == 0
+    assert starts[0] == date(2020, 1, 1) and starts[1] == date.today() - n.timedelta(days=n.OVERLAP_DAYS)
 
 
 def test_missing_balance_is_error(monkeypatch):
@@ -109,7 +165,7 @@ def test_check_hides_money_numbers_and_people(monkeypatch, tmp_path, capsys):
         if path == n.BALANCE:
             raise NhplugError(f"{no} 불가", category="http")
         if path == n.ASSETS:
-            return {"Output_0": {"tot_aet_amt": 12344074, "dca": 0}, "rsp_msg": "정상"}, meta()
+            return {"Output_0": {"tot_aet_amt": 12344074, "dca": 0, "nas_amt": 12344074}, "rsp_msg": "정상"}, meta()
         return {"Output_0": [{**ROW, "sps_cd_krl_anm": "액면분할"}, {**ROW, "cur_cd": "USD"}, ROW]}, meta()
     monkeypatch.setattr(n, "call", fake)
     assert n.main(["--home", str(tmp_path), "check"]) == 0
@@ -121,7 +177,7 @@ def test_check_hides_money_numbers_and_people(monkeypatch, tmp_path, capsys):
 def test_setup_again_keeps_answers(monkeypatch, tmp_path):
     n.save_conf(tmp_path, {"url": "https://script.google.com/macros/s/a/exec", "key": "k", "accounts": [{"no": "20901987654", "name": "일반", "since": "2020-01-01"}]})
     monkeypatch.setattr(n, "call", lambda path, *a, **k: ({"Output_0": [{"acct_no": "20901987654", "acct_type": "01"}, {"acct_no": "20951987654", "acct_type": "01"}]}, meta()))
-    monkeypatch.setattr(n, "fetch_assets", lambda no: ([], 0, 0))
+    monkeypatch.setattr(n, "fetch_assets", lambda no: ([], 0))
     monkeypatch.setattr(n, "send", lambda *a: {"ok": True})
     monkeypatch.setattr(n, "cmd_run", lambda a: 0)
     monkeypatch.setattr(n.getpass, "getpass", lambda *_: "")

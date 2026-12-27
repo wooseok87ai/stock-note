@@ -46,7 +46,8 @@
     const held = data.holdings.filter((h) => h.account === a.name).map(L.valueOf);
     const live = held.filter((h) => h.qty > 0), known = live.filter((h) => h.value !== null), cash = +a.cash || 0;
     const sum = (k, l = known) => l.reduce((s, h) => s + (h[k] || 0), 0);
-    return { a, held, live, cash, missing: live.length - known.length, total: cash + sum('value'), today: sum('today'), gain: sum('gain'), cost: sum('cost', known.filter((h) => h.gain !== null)) };
+    const debt = -sum('value', held.filter((h) => h.qty < 0));      // iMac이 빌린 돈을 수량 -1인 줄로 보낸다
+    return { a, held, live, cash, debt, missing: live.length - known.length, total: cash + sum('value') - debt, today: sum('today'), gain: sum('gain'), cost: sum('cost', known.filter((h) => h.gain !== null)) };
   }
   const targets = (name) => data.holdings.some((h) => h.account === name && h.target > 0);
 
@@ -72,10 +73,11 @@
   function home() {
     const list = data.accounts.map(account);
     if (!list.length) return `<section><h2>계좌가 아직 없습니다</h2><p>iMac 프로그램을 설정하면 계좌와 보유 종목이 저절로 채워집니다. 직접 만들어도 됩니다.</p><button class="main" data-do="editAccount" data-name="">계좌 만들기</button></section>`;
-    const sum = (k) => list.reduce((s, x) => s + x[k], 0), missing = sum('missing'), stocks = sum('total') - sum('cash') - sum('today');
+    const sum = (k) => list.reduce((s, x) => s + x[k], 0), missing = sum('missing'), debt = sum('debt'), stocks = sum('total') + debt - sum('cash') - sum('today');
     return `<section><p class="soft">전체 평가 금액</p><p class="big num">${won(sum('total'))}</p>
       <dl class="stats"><div><dt>오늘 손익</dt><dd class="num ${tone(sum('today'))}">${sign(sum('today'))}${stocks > 0 ? ` <span>(${pct(sum('today') / stocks)})</span>` : ''}</dd></div>
       <div><dt>평가 손익</dt><dd class="num ${tone(sum('gain'))}">${sign(sum('gain'))}${sum('cost') ? ` <span>(${pct(sum('gain') / sum('cost'))})</span>` : ''}</dd></div></dl>
+      ${debt ? `<p class="small" style="margin-top:12px">신용으로 빌린 돈 ${won(debt)}을 뺀 금액입니다.</p>` : ''}
       ${missing ? `<p class="small" style="margin-top:12px">현재가를 모르는 종목 ${missing}개는 합계에서 뺐습니다.</p>` : ''}</section>
       ${list.map((x) => `<section><div class="head"><h2>${esc(x.a.name)}</h2><button class="text" data-do="editAccount" data-name="${esc(x.a.name)}">고치기</button></div>
       <p><b class="num">${won(x.total)}</b> <span class="num ${tone(x.today)}">오늘 ${sign(x.today)}</span></p>
@@ -83,7 +85,8 @@
       <ul class="list">${x.live.sort((p, q) => (q.value || 0) - (p.value || 0)).map((h) => `<li><div class="item"><b>${esc(h.name || h.code)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b>
         <small class="num">${cnt(h.qty)}주, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)} (${pct(h.gain / h.cost)})`}</small></div>
         ${h.value === null || !(x.total > 0) ? '' : `<div class="track" role="img" aria-label="계좌의 ${(h.value / x.total * 100).toFixed(1)}%"><i style="width:${(h.value / x.total * 100).toFixed(1)}%"></i></div>`}</li>`).join('')}
-        <li><div class="item"><b>현금</b><b class="num">${won(x.cash)}</b><small>계좌의 ${x.total > 0 ? (x.cash / x.total * 100).toFixed(1) : 0}%</small><span></span></div></li></ul></section>`).join('')}
+        <li><div class="item"><b>현금</b><b class="num">${won(x.cash)}</b><small>계좌의 ${x.total > 0 ? (x.cash / x.total * 100).toFixed(1) : 0}%</small><span></span></div></li>
+        ${x.debt ? `<li><div class="item"><b>신용으로 빌린 돈</b><b class="num">-${won(x.debt)}</b><small>계좌 금액에서 뺐습니다</small><span></span></div></li>` : ''}</ul></section>`).join('')}
       <section><button data-do="editAccount" data-name="">계좌 만들기</button></section>`;
   }
 
@@ -195,7 +198,7 @@
     <label>수량<input name="qty" inputmode="decimal" value="${val(h.qty)}"></label><label>평균 단가<input name="avg" inputmode="decimal" value="${val(h.avg)}"></label>
     <label class="full">직접 입력가 (구글에 시세가 없는 펀드 등만)<input name="manual" inputmode="decimal" value="${val(h.manual)}"></label></div><button type="button" class="text bad" data-do="dropRow">이 종목 빼기</button></div>`;
   function editAccount(name) {
-    const a = data.accounts.find((x) => x.name === name) || { name: '', cash: 0, band: 5 }, held = data.holdings.filter((h) => h.account === name && name);
+    const a = data.accounts.find((x) => x.name === name) || { name: '', cash: 0, band: 5 }, held = data.holdings.filter((h) => h.account === name && name && !(h.qty < 0));
     open(`<form data-form="account" data-name="${esc(name)}"><h2>${name ? esc(name) : '새 계좌'}</h2>${a.autoAt ? `<p class="small">수량과 현금은 iMac이 매일 증권사 잔고로 바꿉니다 (마지막 ${esc(a.autoAt)}). 여기서는 목표 비중만 정하면 됩니다.</p>` : ''}
       <div class="grid"><label class="full">계좌 이름 (계좌번호는 쓰지 마세요)<input name="account" value="${esc(a.name)}" required maxlength="20" ${a.autoAt ? 'readonly' : ''}></label><label>현금(원)<input name="cash" inputmode="numeric" value="${val(a.cash)}"></label><label>허용 폭(%p)<input name="band" inputmode="decimal" value="${val(a.band)}"></label></div>
       <h3>가진 종목</h3><div id="rows">${held.map(row).join('')}</div><div class="row"><button type="button" data-do="addRow">종목 더하기</button><button type="button" data-do="four">ETF 4개 25%씩 넣기</button>${name && data.trades.some((t) => t.account === name) && !a.autoAt ? '<button type="button" data-do="fromTrades">거래 기록으로 수량 채우기</button>' : ''}</div>
@@ -211,7 +214,7 @@
       const raw = g.get('code').trim().toUpperCase(), code = I.code(raw), nm = g.get('name').trim();
       if (raw && !code) throw new Error(`종목코드 "${raw}"을(를) 확인해 주세요. 6자리여야 합니다.`);
       return { account: name, code, name: nm, qty: read(g, 'qty') || 0, avg: read(g, 'avg') || 0, target: read(g, 'target'), manual: read(g, 'manual') };
-    }).filter((h) => h.code || h.name);
+    }).filter((h) => h.code || h.name).concat(data.holdings.filter((h) => old && h.account === old && h.qty < 0).map((h) => ({ ...h, account: name })));
     const sum = rows.reduce((s, h) => s + (h.target || 0), 0);
     if (sum && Math.abs(sum - 100) > 0.01) throw new Error(`목표 비중의 합이 ${+sum.toFixed(2)}%입니다. 100%가 되게 고쳐 주세요.`);
     const base = data.accounts.find((a) => a.name === old) || { kind: '', autoFrom: '', autoAt: '', autoNote: '' }, next = { ...base, name, cash: read(f, 'cash') || 0, band: read(f, 'band') ?? 5 };

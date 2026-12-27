@@ -200,7 +200,7 @@ function mergeTrades(all, incoming, account, from, to) {
 function mergeHoldings(all, incoming, account) {
   var mine = all.filter(function (h) { return h.account === account; }), used = [];
   var rows = incoming.map(function (h) {
-    var old = mine.filter(function (x) { return h.code ? x.code === h.code : x.name === h.name; })[0];
+    var old = mine.filter(function (x) { return h.code ? x.code === h.code && credit_(x.name) === credit_(h.name) : x.name === h.name; })[0];
     if (old) used.push(old);
     return { account: account, code: h.code || '', name: h.name, qty: h.qty, avg: h.avg, target: old ? old.target : null, manual: h.manual };
   });
@@ -209,6 +209,9 @@ function mergeHoldings(all, incoming, account) {
 }
 
 /* ---------- 도우미 ---------- */
+
+/** 신용으로 산 것은 같은 종목이어도 현금으로 산 것과 따로 둔다. */
+function credit_(name) { return (/ \((신용|담보대출)\)$/.exec(name) || ['', ''])[1]; }
 
 function newKey_() { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); }
 function same_(a, b) {

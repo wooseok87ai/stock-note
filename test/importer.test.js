@@ -45,3 +45,9 @@ test('엑셀, 속이 HTML인 xls, EUC-KR CSV를 읽는다', () => {
   const g = I.fromFile(XLSX, new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })), 'a.xlsx');
   assert.equal(I.parse(g.table, g.found, 'a').trades[0].date, '2026-12-24');
 });
+
+test('빌린 돈에 낸 이자는 비용으로 센다', () => {
+  const table = [['거래일자', '적요', '거래금액'], ['2026-12-01', '신용이자', '500'], ['2026-12-02', '예탁금이용료', '30']];
+  const { trades } = I.parse(table, I.detect(table), '일반');
+  assert.deepEqual(trades.map((t) => [t.type, t.amount]), [['이자', -500], ['이자', 30]]);
+});
