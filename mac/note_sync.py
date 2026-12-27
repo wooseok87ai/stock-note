@@ -37,7 +37,7 @@ ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS}
 NATIONS = {"200": ("미국", "USD"), "070": ("일본", "JPY"), "120": ("홍콩", "HKD"), "160": ("상해", "CNY"), "170": ("심천", "CNY")}
 CURRENCIES = {"USD", "JPY", "HKD", "CNY", "EUR", "GBP"}
 FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
-READ_VERSION = 4           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
+READ_VERSION = 5           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
 DEBT = "신용으로 빌린 돈"    # 앱(app.js)은 수량이 음수인 줄을 빚으로 본다
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
@@ -134,7 +134,7 @@ def translate(r: dict) -> dict | None:
     if text == "유상주":
         return {**r, "sps_cd_krl_anm": "입고"}
     if re.search("환불금|지원금", text):
-        return {**r, "sps_cd_krl_anm": "입금"}
+        return {**r, "sps_cd_krl_anm": "입금", "label": text}
     return r
 
 
@@ -187,10 +187,12 @@ def parse_trades(rows: list[dict]) -> tuple[list[dict], int]:
         if stock and qty <= 0 or not stock and not amount and not num(r.get("int_amt")):
             continue
         named = stock or what == "배당"
+        # 입출금은 상대방 이름 대신 "이체입금", "대체출금" 같은 증권사의 종류 이름만 남긴다. 앱이 계좌 사이 이동을 가려낸다
+        label = re.sub(r"\s|\d{4,}", "", str(r.get("label") or text or "")) if what in ("입금", "출금") else ""
         paid = num(r.get("int_amt")) + num(r.get("rvb_odu_fee")) if what == "매도" else 0      # 신용으로 산 것을 팔 때 낸 이자
         # 상해 종목 600519처럼 한국 코드와 모양이 같은 것이 있어, 해외 종목은 코드 없이 이름으로 묶는다
         out.append({"date": when, "type": what, "code": code_of(r.get("iem_cd")) if named and not cur else "",
-                    "name": str(r.get("iem_nm") or "").strip() if named else "",
+                    "name": str(r.get("iem_nm") or "").strip() if named else label,
                     "qty": tidy(qty) if stock else 0, "price": tidy(price) if stock else 0,
                     "amount": tidy((-1 if owed(text) else 1) * (abs(amount) or (qty * price if stock else abs(num(r.get("int_amt")))))),
                     "fee": tidy(num(r.get("trd_orn_fee")) + paid), "tax": tidy(num(r.get("tax_sum"))), **({"cur": cur} if cur else {}),

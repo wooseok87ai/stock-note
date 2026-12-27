@@ -167,8 +167,10 @@
     if (view.month && !months.has(view.month)) view.month = '';
     const shown = view.month ? months.get(view.month) : mine;
     const label = (k) => (k.length === 7 ? +k.slice(5) + '월' : k + '년');
-    return `<section>${buttons}<div class="filter"><label>기간<select data-view="year"><option value="">전체</option>${years.map((y) => `<option ${y === view.year ? 'selected' : ''} value="${y}">${y}년</option>`).join('')}</select></label>
-      <label>계좌<select data-view="account"><option value="">전체</option>${[...new Set(data.trades.map((t) => t.account))].map((a) => `<option ${a === view.account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
+    const top = `${buttons}<div class="pick" style="margin-top:16px"><button data-do="flow" data-k="" aria-pressed="${!view.flow}">손익</button><button data-do="flow" data-k="1" aria-pressed="${!!view.flow}">입출금</button></div><div class="filter"><label>기간<select data-view="year"><option value="">전체</option>${years.map((y) => `<option ${y === view.year ? 'selected' : ''} value="${y}">${y}년</option>`).join('')}</select></label>
+      <label>계좌<select data-view="account"><option value="">전체</option>${[...new Set(data.trades.map((t) => t.account))].map((a) => `<option ${a === view.account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>`;
+    if (view.flow) return `<section>${top}${flowPage(mine, months, label)}`;
+    return `<section>${top}
       <p class="soft">수수료, 세금, 이자를 뺀 손익</p><p class="big num ${tone(s.total)}">${sign(s.total)}</p>
       <dl class="stats"><div><dt>매도 손익</dt><dd class="num">${sign(s.pnl)}</dd></div><div><dt>받은 배당과 이자</dt><dd class="num">${sign(s.dividend + s.interest)}</dd></div>${s.paid ? `<div><dt>낸 신용 이자 등</dt><dd class="num">${sign(-s.paid)}</dd></div>` : ''}<div><dt>수수료와 세금</dt><dd class="num">${won(s.fee + s.tax)}</dd></div>
       <div><dt>이익 본 매도</dt><dd class="num">${s.sells - s.unknown ? `${s.sells - s.unknown}번 중 ${s.wins}번` : '없음'}</dd></div></dl>
@@ -179,6 +181,20 @@
       <ul class="list">${shown.slice(0, view.limit).map((t) => `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span> <b>${esc(t.name || t.code)}</b></span><b class="num">${won(L.gross(t))}</b>
         <small class="num">${t.date.replace(/-/g, '.')} ${esc(t.account)}${t.qty ? `<br>${cnt(t.qty)}주 × ${won(t.price)}` : ''}</small><small class="num ${t.pnl ? tone(t.pnl) : ''}">${t.pnl === undefined ? '' : t.pnl === null ? '손익 모름' : sign(t.pnl) + (t.rate === null ? '' : ` (${pct(t.rate)})`)}</small>
         ${t.memo ? `<span class="small" style="grid-column:1/3;text-align:left;color:var(--ink)">${esc(t.memo)}</span>` : ''}</button></li>`).join('')}</ul>
+      ${shown.length > view.limit ? `<button data-do="more">더 보기 (${shown.length - view.limit}건 남음)</button>` : ''}</section>`;
+  }
+
+  function flowPage(mine, months, label) {
+    const f = L.flows(mine), net = f.cash.in - f.cash.out, shown = view.month ? L.flows(months.get(view.month)).list : f.list, table = [...months].map(([k, l]) => [k, L.flows(l)]).filter(([, x]) => x.list.length);
+    const aside = (x, what) => (x.in || x.out ? `<p class="small" style="margin-top:12px">${what}은 위 금액에서 뺐습니다. 들어온 돈 ${won(x.in)}, 나간 돈 ${won(x.out)}.</p>` : '');
+    return `<p class="soft">실제로 더 넣은 돈 (입금에서 출금을 뺌)</p><p class="big num">${sign(net)}</p>
+      <dl class="stats"><div><dt>넣은 돈</dt><dd class="num">${won(f.cash.in)}</dd></div><div><dt>뺀 돈</dt><dd class="num">${won(f.cash.out)}</dd></div></dl>
+      ${aside(f.moved, '증권사 안의 내 계좌 사이에서 옮긴 돈(대체)')}${aside(f.offer, '공모주 청약에 넣고 돌려받은 돈')}
+      ${f.list.some((t) => t.source === '자동' && !t.name) ? '<p class="small" style="margin-top:12px">계좌 사이에서 옮긴 돈이 아직 섞여 있습니다. iMac 프로그램을 새 판으로 한 번 실행하면 나눠집니다.</p>' : ''}</section>
+      <section><h2>${view.year ? '월별' : '연도별'} 입출금</h2>${table.length ? `<div class="wide"><table><tr><th>기간</th><th class="n">넣은 돈</th><th class="n">뺀 돈</th></tr>${table.map(([k, x]) => `<tr><td><button class="text" data-do="month" data-k="${k}" aria-pressed="${view.month === k}">${label(k)}</button></td><td class="n">${won(x.cash.in)}</td><td class="n">${won(x.cash.out)}</td></tr>`).join('')}</table></div>` : '<p>이 기간에는 입출금이 없습니다.</p>'}</section>
+      <section><div class="head"><h2>입출금 내역${view.month ? ` (${label(view.month)})` : ''}</h2>${view.month ? '<button class="text" data-do="month" data-k="">모두 보기</button>' : ''}</div>
+      <ul class="list">${shown.slice(0, view.limit).map((t) => `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag o">${esc(t.type)}</span> ${esc(t.name)}</span><b class="num">${t.type === '입금' ? '+' : '-'}${won(Math.abs(L.gross(t)))}</b>
+        <small class="num">${t.date.replace(/-/g, '.')} ${esc(t.account)}</small><small>${{ moved: '계좌 사이 이동', offer: '공모주 청약', cash: '' }[L.flowKind(t)]}</small>${t.memo ? `<span class="small" style="grid-column:1/3;text-align:left;color:var(--ink)">${esc(t.memo)}</span>` : ''}</button></li>`).join('')}</ul>
       ${shown.length > view.limit ? `<button data-do="more">더 보기 (${shown.length - view.limit}건 남음)</button>` : ''}</section>`;
   }
 
@@ -237,7 +253,7 @@
       ${ticks.map((v) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(${v ? '--line' : '--soft'})"/><text class="axis" x="${W - R + 6}" y="${Y(v) + 4}">${short(v)}</text>`).join('')}
       ${marks.map(([x, t]) => `<text class="axis" x="${x}" y="${H - 5}" text-anchor="${x < 16 ? 'start' : 'middle'}">${t}</text>`).join('')}
       <path d="${line}" style="fill:none;stroke:var(--s1);stroke-width:2"/><line id="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
-    crosshair(box, W, grown.map((x) => X(x.date)), (i) => `${grown[i].date.replace(/-/g, '.')}<br><b>${sign(grown[i].total)}</b> 누적<br>${sign(grown[i].day)} 그날`);
+    crosshair(box, W, grown.map((x) => X(x.date)), (i) => `${grown[i].date.replace(/-/g, '.')}<br>누적 <b>${sign(grown[i].total)}</b><br>당일 확정 손익 ${sign(grown[i].day)}`);
   }
 
   function drawMarket() {
@@ -446,6 +462,7 @@
     dropTrade: (el) => confirmed(el, '한 번 더 누르면 지웁니다') && run(el, () => save({ trades: data.trades.filter((t) => t.id !== $('form', dialog).dataset.id) })),
     // 누적은 처음부터 보는 것이 기본이다. 기간을 고르면 그 해만 쌓아 본다
     sum: (el) => { view.sum = el.dataset.k; view.month = ''; if (view.sum) view.year = ''; render(); },
+    flow: (el) => { view.flow = el.dataset.k; view.month = ''; view.limit = 60; render(); },
     month: (el) => { view.month = view.month === el.dataset.k ? '' : el.dataset.k; view.limit = 60; render(); }, more: () => { view.limit += 100; render(); },
     copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = '복사했습니다'; } catch { el.textContent = '복사가 막혀 있습니다'; } },
   };

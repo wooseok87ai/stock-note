@@ -30,7 +30,7 @@ def test_parse_trades_drops_people_and_foreign():
     out, foreign = n.parse_trades(rows)
     assert foreign == 0 and [t.get("cur") for t in out] == [None, "USD", None] and out.pop(1)["code"] == ""
     assert (out[0]["date"], out[0]["type"], out[0]["code"], out[0]["amount"]) == ("2026-12-24", "매수", "005930", 200)
-    assert out[1]["type"] == "입금" and "홍길동" not in json.dumps(out, ensure_ascii=False) and "12345678901" not in json.dumps(out)
+    assert (out[1]["type"], out[1]["name"]) == ("입금", "이체입금") and "홍길동" not in json.dumps(out, ensure_ascii=False) and "12345678901" not in json.dumps(out)
 
 
 def test_fetch_walks_years_and_pages(monkeypatch):

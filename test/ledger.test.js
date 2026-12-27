@@ -57,3 +57,9 @@ test('누적 손익은 날짜순으로 쌓이고, 마지막 값은 전체 합계
   assert.deepEqual(g, [{ date: '2025-12-30', day: 30, total: 30 }, { date: '2026-02-01', day: -5, total: 25 }]);
   assert.equal(g.at(-1).total, L.summarize(rows).total);
 });
+
+test('입출금은 계좌 사이 이동과 청약금을 따로 센다', () => {
+  const t = (type, name, amount) => ({ date: '2026-12-01', account: '일반', type, name, amount });
+  const f = L.flows([t('입금', '이체입금', 100), t('출금', '은행이체출금', 30), t('출금', '대체출금', 50), t('입금', '공모주환불금', 9), t('입금', '', 7), t('매수', '삼성전자', 5)]);
+  assert.deepEqual([f.cash, f.moved, f.offer, f.list.length], [{ in: 107, out: 30 }, { in: 0, out: 50 }, { in: 9, out: 0 }, 5]);
+});
