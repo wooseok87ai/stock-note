@@ -2,6 +2,7 @@
 
     python note_sync.py setup      시트 주소와 키를 저장하고 계좌 이름을 정한다
     python note_sync.py run        지금 읽어서 보낸다
+    python note_sync.py check      계좌마다 무엇이 읽히는지 살펴본다 (보내지 않으며, 금액과 계좌번호는 가린다)
     python note_sync.py auto-on    매일 저녁 모의투자가 끝나면 자동으로 보낸다 (Mac)
     python note_sync.py auto-off   자동 실행 해제
 
@@ -27,9 +28,9 @@ from nhplug import NhplugError, call, load_env, status_of
 
 HOME = Path.home() / "StockData"
 AGENT = "local.stockdata.note"
-TRADES, ASSETS = "/common/inquiry/v1/totalTransaction", "/krstock/inquiry/v1/assetStatus"
-# 이 프로그램이 부를 수 있는 주소는 조회용 세 개뿐이다.
-ALLOWED = {"/n2/acctinfo", TRADES, ASSETS}
+TRADES, ASSETS, BALANCE = "/common/inquiry/v1/totalTransaction", "/krstock/inquiry/v1/assetStatus", "/krstock/inquiry/v1/balance"
+# 이 프로그램이 부를 수 있는 주소는 조회용 네 개뿐이다.
+ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE}
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
 
@@ -88,6 +89,11 @@ def won(v) -> bool:
     return str(v or "").strip().upper() in ("", "KRW", "000", "원", "원화")
 
 
+def masked(no: str) -> str:
+    """여러 계좌의 끝자리가 같을 수 있어, 상품을 나타내는 가운데 두 자리만 보이게 한다."""
+    return f"{'*' * 3}-{no[3:5]}-{'*' * max(0, len(no) - 5)}"
+
+
 def kind(text) -> str:
     """lib/importer.js의 kind와 같은 규칙."""
     s = re.sub(r"\s", "", str(text or ""))
@@ -121,14 +127,22 @@ def parse_trades(rows: list[dict]) -> tuple[list[dict], int]:
     return out, foreign
 
 
+def trade_body(act_no: str, start: date, end: date) -> dict:
+    return {"iqr_tp_cd": "1", "iqr_rge_cd": "2", "act_no": act_no, "iqr_sta_dt": start.strftime("%Y%m%d"), "iqr_end_dt": end.strftime("%Y%m%d"),
+            "iem_llf_cd": "00", "act_trd_dtl_cd": "00"}
+
+
+def asset_body(act_no: str) -> dict:
+    return {"act_no": act_no, "eal_aly_cd": "2", "aet_bse": "2", "qut_dit_cd": "UNT", "aly_qut_cd": "1"}
+
+
 def fetch_trades(act_no: str, start: date, end: date) -> tuple[list[dict], date, str, int]:
     """새 기간부터 1년씩 거꾸로 읽는다. 오래된 기간이 안 되면 읽은 데까지만 돌려준다."""
     out, reached, note, foreign, to = [], end, "", 0, end
     while to >= start:
         since = max(start, to - timedelta(days=364))
         try:
-            pages = ask(TRADES, {"iqr_tp_cd": "1", "iqr_rge_cd": "2", "act_no": act_no, "iqr_sta_dt": since.strftime("%Y%m%d"),
-                                 "iqr_end_dt": to.strftime("%Y%m%d"), "iem_llf_cd": "00", "act_trd_dtl_cd": "00"})
+            pages = ask(TRADES, trade_body(act_no, since, to))
         except NhplugError as e:
             if to == end:
                 raise
@@ -142,15 +156,18 @@ def fetch_trades(act_no: str, start: date, end: date) -> tuple[list[dict], date,
     return out, reached, note, foreign
 
 
-def fetch_assets(act_no: str) -> tuple[list[dict], float]:
-    pages = ask(ASSETS, {"act_no": act_no, "eal_aly_cd": "2", "aet_bse": "2", "qut_dit_cd": "UNT", "aly_qut_cd": "1"})
+def fetch_assets(act_no: str) -> tuple[list[dict], float, int]:
+    pages = ask(ASSETS, asset_body(act_no))
     head = next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), None)
     if not isinstance(head, dict):
         raise SyncError(f"잔고가 없는 응답입니다: {status_of(pages[0])[1] or '메시지 없음'}")
-    held = []
+    held, foreign = [], 0
     for r in (r for p in pages for r in (p.get("Output_1") or [])):
         qty = num(r.get("itg_bnc_qty"))
-        if qty <= 0 or not won(r.get("cur_cd")):
+        if qty <= 0:
+            continue
+        if not won(r.get("cur_cd")):
+            foreign += 1
             continue
         # 펀드처럼 구글에 시세가 없는 상품은 증권사 평가금액으로 1단위 값을 구해 보낸다
         held.append({"code": code_of(r.get("iem_cd")), "name": str(r.get("iem_nm") or "").strip(), "qty": tidy(qty),
@@ -165,7 +182,7 @@ def fetch_assets(act_no: str) -> tuple[list[dict], float]:
             a["qty"] = tidy(total)
         else:
             merged[k] = h
-    return list(merged.values()), tidy(num(head.get("nxt2_dd_dca", head.get("dca"))))
+    return list(merged.values()), tidy(num(head.get("nxt2_dd_dca", head.get("dca")))), foreign
 
 
 # ---------------------------------------------------------------- 모의투자
@@ -227,25 +244,31 @@ def save_conf(home: Path, conf: dict) -> None:
 
 
 def cmd_setup(args) -> int:
-    url = input("웹 앱 URL (…/exec로 끝남): ").strip()
+    try:
+        old = load_conf(args.home)
+    except SyncError:
+        old = {}
+    names = {a["no"]: a["name"] for a in old.get("accounts", [])}
+    keep = " (Enter는 전과 같게)" if old else ""
+    url = input(f"웹 앱 URL (…/exec로 끝남){keep}: ").strip() or old.get("url", "")
     if not re.fullmatch(r"https://script\.google\.com/[\w./-]+/exec", url):
         raise SyncError("https://script.google.com/ 으로 시작하고 /exec로 끝나는 주소를 넣어 주세요.")
-    conf = {"url": url, "key": getpass.getpass("iMac용 접속 키 (입력해도 화면에 안 보임): ").strip(), "accounts": []}
+    conf = {"url": url, "key": getpass.getpass(f"iMac용 접속 키 (입력해도 화면에 안 보임){keep}: ").strip() or old.get("key", ""), "accounts": []}
     send(conf, {"action": "ping"})
     print("구글 시트에 연결했습니다.\n")
     accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or []) if str(a.get("acct_type")).strip() in ("01", "02")]
     if not accounts:
         print("API로 조회되는 계좌가 없습니다. 모의투자 결과만 보냅니다.")
-    print("계좌마다 앱에 보일 이름을 정합니다. 보내지 않을 계좌는 그냥 Enter를 누르세요.")
+    print("계좌마다 앱에 보일 이름을 정합니다. 보내지 않을 계좌는 그냥 Enter를 누르세요." + (" [ ] 안은 전에 정한 이름이고, Enter를 누르면 그대로 씁니다." if names else ""))
     used = set()
     for a in accounts:
         no = str(a["acct_no"]).strip()
         try:
-            held, _ = fetch_assets(no)
+            held, _, _ = fetch_assets(no)
             hint = ", ".join(h["name"] for h in held[:3]) or "가진 종목 없음"
         except (NhplugError, SyncError) as e:
             hint = f"잔고를 읽지 못함: {e}"
-        name = input(f"  끝자리 {no[-4:]} ({hint}) 이름: ").strip()
+        name = input(f"  {masked(no)} ({hint}) 이름{f' [{names[no]}]' if no in names else ''}: ").strip() or names.get(no, "")
         while name in used or re.search(r"\d{5,}", name):
             name = input("  다른 이름으로 정해 주세요 (계좌번호는 쓰지 마세요): ").strip()
         if name:
@@ -258,6 +281,55 @@ def cmd_setup(args) -> int:
             a["since"] = start.isoformat()
     save_conf(args.home, conf)
     return cmd_run(args)
+
+
+def cmd_check(args) -> int:
+    """채팅에 붙여넣어도 되도록 금액, 계좌번호, 상대방 이름 없이 구조만 보여 준다."""
+    today, named = date.today(), {}
+    try:
+        named = {a["no"]: a for a in load_conf(args.home)["accounts"]}
+    except SyncError:
+        pass
+
+    def tell(label: str, path: str, body: dict, no: str) -> list[dict]:
+        try:
+            pages = ask(path, body)
+        except (NhplugError, SyncError) as e:
+            print(f"  {label}: 실패, {str(e).replace(no, '****')}")
+            return []
+        rows = [r for p in pages for r in (p.get("Output_1" if path != TRADES else "Output_0") or [])]
+        head = pages[-1].get("Output_0") if path != TRADES else None
+        money = " / ".join(f"{name} {'있음' if num(head.get(k)) else '0'}" for name, k in (("총자산", "tot_aet_amt"), ("예수금", "dca"))) if isinstance(head, dict) else ""
+        state = str(head.get("act_atv_tp_cd_nm") or "").strip() if isinstance(head, dict) else ""
+        print(f"  {label}: {len(rows)}건" + (f", {money}" if money else "") + (f", 상태 {state}" if state else "")
+              + f", 서버 말: {str(status_of(pages[0])[1] or '없음').replace(no, '****')}")
+        return rows
+
+    accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or [])]
+    print(f"API가 알려 준 계좌 {len(accounts)}개")
+    for i, a in enumerate(accounts, 1):
+        no, mock = str(a["acct_no"]).strip(), str(a.get("acct_type")).strip() == "03"
+        print(f"\n{i}. {masked(no)}, 구분 {a.get('acct_type')}, 이름 {named[no]['name'] if no in named else '(안 정함)'}")
+        if mock:
+            print("  모의투자용 계좌라 건너뜁니다.")
+            continue
+        tell("자산현황", ASSETS, asset_body(no), no)
+        tell("주식잔고", BALANCE, {"act_no": no, "bnc_bse_cd": "5", "ltg_aot_dit_cd": "9", "aet_bse": "2", "qut_dit_cd": "UNT", "aly_qut_cd": "1"}, no)
+        start, rows, to = date.fromisoformat(named[no]["since"]) if no in named else today - timedelta(days=364), [], today
+        while to >= start:
+            since = max(start, to - timedelta(days=364))
+            rows += tell(f"거래 {since}~{to}", TRADES, trade_body(no, since, to), no)
+            to = since - timedelta(days=1)
+        groups: dict[tuple, int] = {}
+        for r in rows:
+            foreign, what = not won(r.get("cur_cd")), kind(r.get("sps_cd_krl_anm"))
+            if foreign or what == "기타":
+                k = (str(r.get("cur_cd")).strip() if foreign else "원화", what or "취소", str(r.get("sps_cd_krl_anm") or "").strip(), "수량 있음" if num(r.get("trd_qty")) else "수량 없음")
+                groups[k] = groups.get(k, 0) + 1
+        for (cur, what, text, qty), n in sorted(groups.items(), key=lambda x: -x[1]):
+            print(f"    따로 볼 거래: {cur}, {what}, \"{text}\", {qty}, {n}건")
+    print("\n확인이 끝났습니다. 이 화면에는 금액과 계좌번호가 없으니 그대로 붙여넣으셔도 됩니다.")
+    return 0
 
 
 def cmd_run(args) -> int:
@@ -278,7 +350,9 @@ def cmd_run(args) -> int:
             failed = True
             notes.append(f"거래내역 조회 실패: {e}")
         try:
-            item["holdings"], item["cash"] = fetch_assets(a["no"])
+            item["holdings"], item["cash"], foreign_held = fetch_assets(a["no"])
+            if foreign_held:
+                notes.append(f"해외 종목 {foreign_held}개는 뺐습니다")
             print(f"{a['name']}: 가진 종목 {len(item['holdings'])}개")
         except (NhplugError, SyncError) as e:
             failed = True
@@ -334,11 +408,11 @@ def cmd_auto_off(_args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="거래와 잔고를 내 구글 시트에 적기 (조회 전용)")
     p.add_argument("--home", type=Path, default=HOME)
-    p.add_argument("command", choices=["setup", "run", "auto-on", "auto-off"])
+    p.add_argument("command", choices=["setup", "run", "check", "auto-on", "auto-off"])
     args = p.parse_args(argv)
     load_env()
     try:
-        return {"setup": cmd_setup, "run": cmd_run, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
+        return {"setup": cmd_setup, "run": cmd_run, "check": cmd_check, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
     except (SyncError, NhplugError, ValueError) as e:
         print(f"실패: {e}")
         return 1
