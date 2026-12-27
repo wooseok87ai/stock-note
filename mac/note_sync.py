@@ -3,6 +3,7 @@
     python note_sync.py setup      시트 주소와 키를 저장하고 계좌 이름을 정한다
     python note_sync.py run        지금 읽어서 보낸다
     python note_sync.py name 06 추가저축    가운데 번호가 06인 계좌를 이 이름으로 더한다
+    python note_sync.py add        계좌 목록에 안 나오는 내 계좌를 번호로 조회해 보고, 읽히면 더한다
     python note_sync.py check      계좌마다 무엇이 읽히는지 살펴본다 (보내지 않으며, 금액과 계좌번호는 가린다)
     python note_sync.py auto-on    매일 저녁 모의투자가 끝나면 자동으로 보낸다 (Mac)
     python note_sync.py auto-off   자동 실행 해제
@@ -493,6 +494,8 @@ def cmd_setup(args) -> int:
         if name:
             used.add(name)
             conf["accounts"].append({"no": no, "name": name, "since": ""})
+    listed = {str(a["acct_no"]).strip() for a in accounts}
+    conf["accounts"] += [{"no": a["no"], "name": a["name"], "since": ""} for a in old.get("accounts", []) if a["no"] not in listed and a["name"] not in used]      # add로 더한 계좌
     if conf["accounts"]:
         text = input("과거 거래를 언제부터 읽을까요? (예: 2020-01-01, Enter는 5년 전부터) ").strip()
         start = date.fromisoformat(text) if text else date.today() - timedelta(days=365 * 5)
@@ -526,6 +529,51 @@ def cmd_name(args) -> int:
     return 0
 
 
+def tell(label: str, path: str, body: dict, no: str) -> list[dict]:
+    """무엇이 읽히는지 금액과 계좌번호 없이 한 줄로 보여 준다."""
+    try:
+        pages = ask(path, body)
+    except (NhplugError, SyncError) as e:
+        print(f"  {label}: 실패, {str(e).replace(no, '****')}")
+        return []
+    rows = [r for p in pages for r in (p.get("Output_1" if path != TRADES else "Output_0") or [])]
+    head = pages[-1].get("Output_0") if path != TRADES else None
+    money = " / ".join(f"{name} {'있음' if num(head.get(k)) else '0'}" for name, k in (("총자산", "tot_aet_amt"), ("예수금", "dca"))) if isinstance(head, dict) else ""
+    state = str(head.get("act_atv_tp_cd_nm") or "").strip() if isinstance(head, dict) else ""
+    print(f"  {label}: {len(rows)}건" + (f", {money}" if money else "") + (f", 상태 {state}" if state else "")
+          + f", 서버 말: {str(status_of(pages[0])[1] or '없음').replace(no, '****')}")
+    return rows
+
+
+def cmd_add(args) -> int:
+    """계좌 목록에 나오지 않는 내 계좌를 번호로 직접 조회해 보고, 읽히면 더한다."""
+    conf, today = load_conf(args.home), date.today()
+    print("계좌번호를 넣고 Enter를 누르세요. 입력해도 화면에 보이지 않고, 증권사 조회에만 씁니다. 다 했으면 그냥 Enter를 누르세요.")
+    while no := re.sub(r"\D", "", getpass.getpass("\n계좌번호 11자리: ")):
+        if len(no) != 11:
+            print(f"숫자가 {len(no)}개입니다. 11자리를 다시 넣어 주세요.")
+            continue
+        print(masked(no))
+        old = next((a["name"] for a in conf["accounts"] if a["no"] == no), "")
+        if old:
+            print(f"  이미 '{old}' 이름으로 들어 있습니다.")
+            continue
+        rows = tell("자산현황", ASSETS, asset_body(no), no) + tell("주식잔고", BALANCE, balance_body(no), no)
+        rows += tell("최근 1년 거래", TRADES, trade_body(no, today - timedelta(days=364), today), no)
+        if not rows:
+            print("  이 계좌는 읽히지 않습니다.")
+            continue
+        name = input("  읽힙니다. 앱에 보일 이름 (넣지 않으려면 Enter): ").strip()
+        while name and (re.search(r"\d{5,}", name) or any(a["name"] == name for a in conf["accounts"])):
+            name = input("  이미 쓰는 이름이거나 계좌번호처럼 보입니다. 다른 이름: ").strip()
+        if name:
+            conf["accounts"].append({"no": no, "name": name, "since": min((a["since"] for a in conf["accounts"]), default=(today - timedelta(days=365 * 5)).isoformat())})
+            save_conf(args.home, conf)
+            print(f"  '{name}' 이름으로 넣었습니다.")
+    print("끝났습니다. 이 화면에는 금액과 계좌번호가 없으니 그대로 붙여넣으셔도 됩니다.")
+    return 0
+
+
 def cmd_check(args) -> int:
     """채팅에 붙여넣어도 되도록 금액, 계좌번호, 상대방 이름 없이 구조만 보여 준다."""
     today, named = date.today(), {}
@@ -533,20 +581,6 @@ def cmd_check(args) -> int:
         named = {a["no"]: a for a in load_conf(args.home)["accounts"]}
     except SyncError:
         pass
-
-    def tell(label: str, path: str, body: dict, no: str) -> list[dict]:
-        try:
-            pages = ask(path, body)
-        except (NhplugError, SyncError) as e:
-            print(f"  {label}: 실패, {str(e).replace(no, '****')}")
-            return []
-        rows = [r for p in pages for r in (p.get("Output_1" if path != TRADES else "Output_0") or [])]
-        head = pages[-1].get("Output_0") if path != TRADES else None
-        money = " / ".join(f"{name} {'있음' if num(head.get(k)) else '0'}" for name, k in (("총자산", "tot_aet_amt"), ("예수금", "dca"))) if isinstance(head, dict) else ""
-        state = str(head.get("act_atv_tp_cd_nm") or "").strip() if isinstance(head, dict) else ""
-        print(f"  {label}: {len(rows)}건" + (f", {money}" if money else "") + (f", 상태 {state}" if state else "")
-              + f", 서버 말: {str(status_of(pages[0])[1] or '없음').replace(no, '****')}")
-        return rows
 
     def compare(no: str, overseas: bool) -> None:
         """앱이 보여 줄 순자산이 증권사가 계산한 순자산과 맞는지 비율로만 알려 준다."""
@@ -574,6 +608,8 @@ def cmd_check(args) -> int:
 
     accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or [])]
     print(f"API가 알려 준 계좌 {len(accounts)}개")
+    listed = {str(a["acct_no"]).strip() for a in accounts}
+    accounts += [{"acct_no": no, "acct_type": "직접 넣음"} for no in named if no not in listed]
     for i, a in enumerate(accounts, 1):
         no, mock = str(a["acct_no"]).strip(), str(a.get("acct_type")).strip() == "03"
         print(f"\n{i}. {masked(no)}, 구분 {a.get('acct_type')}, 이름 {named[no]['name'] if no in named else '(안 정함)'}")
@@ -693,12 +729,12 @@ def cmd_auto_off(_args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="거래와 잔고를 내 구글 시트에 적기 (조회 전용)")
     p.add_argument("--home", type=Path, default=HOME)
-    p.add_argument("command", choices=["setup", "run", "name", "check", "auto-on", "auto-off"])
+    p.add_argument("command", choices=["setup", "run", "name", "add", "check", "auto-on", "auto-off"])
     p.add_argument("words", nargs="*", help="name에만 쓴다: 가운데 두 자리와 이름")
     args = p.parse_args(argv)
     load_env()
     try:
-        return {"setup": cmd_setup, "run": cmd_run, "name": cmd_name, "check": cmd_check, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
+        return {"setup": cmd_setup, "run": cmd_run, "name": cmd_name, "add": cmd_add, "check": cmd_check, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
     except (SyncError, NhplugError, ValueError) as e:
         print(f"실패: {e}")
         return 1

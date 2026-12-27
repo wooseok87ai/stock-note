@@ -49,6 +49,10 @@
     const debt = -sum('value', held.filter((h) => h.qty < 0));      // iMac이 빌린 돈을 수량 -1인 줄로 보낸다
     return { a, held, live, cash, debt, missing: live.length - known.length, total: cash + sum('value') - debt, today: sum('today'), gain: sum('gain'), cost: sum('cost', known.filter((h) => h.gain !== null)) };
   }
+  function plan(a) {
+    const x = account(a), rows = x.held.filter((h) => h.qty > 0 || h.target > 0), band = (a.band ?? 5) / 100;
+    return { x, band, r: Rebalance.plan({ cash: x.cash, band, items: rows.map((h) => ({ name: h.name || h.code, code: h.code, price: h.use || 0, qty: +h.qty || 0, target: (+h.target || 0) / 100 })) }) };
+  }
   const targets = (name) => data.holdings.some((h) => h.account === name && h.target > 0);
 
   /* ---------- 화면 ---------- */
@@ -86,7 +90,7 @@
         <small class="num">${cnt(h.qty)}주, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)} (${pct(h.gain / h.cost)})`}</small></div>
         ${h.value === null || !(x.total > 0) ? '' : `<div class="track" role="img" aria-label="계좌의 ${(h.value / x.total * 100).toFixed(1)}%"><i style="width:${(h.value / x.total * 100).toFixed(1)}%"></i></div>`}</li>`).join('')}
         <li><div class="item"><b>현금</b><b class="num">${won(x.cash)}</b><small>계좌의 ${x.total > 0 ? (x.cash / x.total * 100).toFixed(1) : 0}%</small><span></span></div></li>
-        ${x.debt ? `<li><div class="item"><b>신용으로 빌린 돈</b><b class="num">-${won(x.debt)}</b><small>계좌 금액에서 뺐습니다</small><span></span></div></li>` : ''}</ul></section>`).join('')}
+        ${x.debt ? `<li><div class="item"><b>신용으로 빌린 돈</b><b class="num">-${won(x.debt)}</b><small>계좌 금액에서 뺐습니다</small><span></span></div></li>` : ''}</ul>${x.a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(x.a.name)}" data-fill="">입금과 매매 적기</button>`}</section>`).join('')}
       <section><button data-do="editAccount" data-name="">계좌 만들기</button></section>`;
   }
 
@@ -95,14 +99,12 @@
     if (!list.length) return `<section><h2>목표 비중을 정한 계좌가 없습니다</h2><p>계좌 화면의 고치기에서 종목마다 목표 비중을 적으면, 목표에서 벗어난 정도와 사고팔 수량을 계산합니다.</p>
       ${data.accounts.map((a) => `<div class="row"><button data-do="editAccount" data-name="${esc(a.name)}">${esc(a.name)} 목표 비중 정하기</button></div>`).join('')}</section>`;
     return list.map((a) => {
-      const x = account(a), rows = x.held.filter((h) => h.qty > 0 || h.target > 0), band = (a.band ?? 5) / 100;
-      const r = Rebalance.plan({ cash: x.cash, band, items: rows.map((h) => ({ name: h.name || h.code, code: h.code, price: h.use || 0, qty: +h.qty || 0, target: (+h.target || 0) / 100 })) });
-      const o = r.orders, max = Math.max(.4, ...r.rows.flatMap((i) => [i.weight, i.target + band])), w = (v) => (v / max * 100).toFixed(2) + '%';
+      const { x, band, r } = plan(a), o = r.orders, max = Math.max(.4, ...r.rows.flatMap((i) => [i.weight, i.target + band])), w = (v) => (v / max * 100).toFixed(2) + '%';
       return `<section><div class="head"><h2>${esc(a.name)}</h2><button class="text" data-do="editAccount" data-name="${esc(a.name)}">목표 고치기</button></div><p class="num">${won(r.total)}, 현금 ${won(x.cash)}</p>
       <div class="orders"><h2>${r.errors.length ? '계산하려면 확인이 필요합니다' : o.length ? `주문 ${o.length}건이 필요합니다` : '오늘은 할 일이 없습니다'}</h2>
       <p class="small">${r.errors.length ? esc(r.errors.join(' ')) : o.length ? `주문 뒤 현금 약 ${won(r.cashAfter)}.${o[0].side === '매도' && o[o.length - 1].side === '매수' ? ' 매도가 체결된 다음에 매수하세요.' : ''}` : `모두 목표에서 ${+(band * 100).toFixed(1)}%p 안에 있습니다.`}</p>
       ${o.length ? `<ol>${o.map((i) => `<li><span class="tag ${i.side === '매도' ? 's' : 'b'}">${i.side}</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">약 ${won(i.amount)}</small></li>`).join('')}</ol>
-      <button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>` : ''}</div>
+      <button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>` : ''}${a.autoAt ? '' : ` <button data-do="editMoves" data-name="${esc(a.name)}" data-fill="${o.length ? 1 : ''}">${o.length ? '주문한 대로 적기' : '입금과 매매 적기'}</button>`}</div>
       ${r.rows.length ? `<h3>지금 비중</h3>${r.rows.map((i) => `<div style="margin:12px 0"><div class="item"><span>${esc(i.name)}</span><span class="num"><b>${(i.weight * 100).toFixed(1)}%</b> <small>목표 ${+(i.target * 100).toFixed(1)}%</small></span></div>
       <div class="track tall"><i style="width:${w(i.weight)}"></i>${i.target ? `<em style="left:${w(Math.max(0, i.target - band))};width:${w(Math.min(i.target, band) + band)}"></em>` : ''}</div></div>`).join('')}<p class="small">세로줄 두 개 사이가 그대로 두어도 되는 범위입니다. 주문은 증권 앱에서 직접 하시면 됩니다.</p>` : ''}</section>`;
     }).join('');
@@ -226,6 +228,38 @@
     await save(tables);
   }
 
+  /* ---------- 손으로 관리하는 계좌의 입금과 매매 ---------- */
+  function editMoves(name, fill) {
+    const a = data.accounts.find((x) => x.name === name), orders = fill ? plan(a).r.orders : [];
+    const held = data.holdings.map((h, i) => ({ ...L.valueOf(h), i })).filter((h) => h.account === name && !(h.qty < 0));
+    open(`<form data-form="moves" data-name="${esc(name)}"><h2>${esc(name)} 입금과 매매</h2><p class="small">적은 만큼 수량, 평균 단가, 현금이 바뀌고 매매 일지에도 남습니다.${orders.length ? ' 계산한 주문을 채워 두었으니 실제 체결된 수량과 단가로 고쳐 주세요.' : ''}</p>
+      <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric"></label></div>
+      ${held.map((h) => { const o = orders.find((x) => (h.code ? x.code === h.code : x.name === h.name)); return `<div class="edit" data-move="${h.i}"><b>${esc(h.name || h.code)}</b> <small>지금 ${cnt(h.qty)}주</small><div class="grid"><label class="full">구분<select name="side"><option>매수</option><option ${o?.side === '매도' ? 'selected' : ''}>매도</option></select></label>
+        <label>수량<input name="qty" inputmode="decimal" value="${o ? o.qty : ''}"></label><label>단가(원)<input name="price" inputmode="decimal" value="${val(h.use)}"></label></div></div>`; }).join('')}
+      <p class="small">새 종목은 계좌의 고치기에서 먼저 더해 주세요.</p>
+      <label>매매 뒤 현금(원). 비워 두면 계산합니다<input name="cash" inputmode="numeric"></label>${foot('저장')}</form>`);
+  }
+  async function saveMoves(form) {
+    const f = new FormData(form), name = form.dataset.name, date = f.get('date'), deposit = read(f, 'deposit') || 0, holdings = data.holdings.map((h) => ({ ...h })), trades = [];
+    const add = (x) => trades.push({ id: crypto.randomUUID(), date, account: name, code: '', name: '', qty: 0, price: 0, amount: 0, fee: 0, tax: 0, memo: '', source: '직접', ...x });
+    let cash = +data.accounts.find((a) => a.name === name).cash || 0;
+    if (deposit) { add({ type: '입금', amount: deposit }); cash += deposit; }
+    for (const el of $$('[data-move]', form)) {
+      const g = new FormData(); $$('input,select', el).forEach((i) => g.append(i.name, i.value));
+      const h = holdings[+el.dataset.move], type = g.get('side'), qty = read(g, 'qty') || 0, price = read(g, 'price') || 0, had = +h.qty || 0, label = h.name || h.code;
+      if (!qty) continue;
+      if (!(price > 0)) throw new Error(`${label}의 단가를 적어 주세요.`);
+      if (type === '매도' && qty > had + 1e-6) throw new Error(`${label}은(는) ${cnt(had)}주만 있습니다.`);
+      if (type === '매수') { h.avg = +(((+h.avg || 0) * had + price * qty) / (had + qty)).toFixed(4); h.qty = +(had + qty).toFixed(6); cash -= qty * price; }
+      else { h.qty = +(had - qty).toFixed(6); cash += qty * price; }
+      add({ type, code: h.code, name: h.name, qty, price, amount: qty * price });
+    }
+    const told = read(f, 'cash');
+    if (!trades.length && told === null) throw new Error('입금액이나 수량을 적어 주세요.');
+    if (told === null && cash < -0.5) throw new Error(`현금이 ${won(-cash)} 모자랍니다. 입금액과 단가를 확인하거나, 매매 뒤 현금을 직접 적어 주세요.`);
+    await save({ accounts: data.accounts.map((a) => (a.name === name ? { ...a, cash: told ?? Math.round(cash) } : a)), holdings, trades: [...data.trades, ...trades] });
+  }
+
   function editTrade(id) {
     const t = data.trades.find((x) => x.id === id) || { date: today(), type: '매수', account: data.accounts[0]?.name || '' }, auto = t.source === '자동';
     const f = (k, label, type = 'inputmode="decimal"') => `<label>${label}<input name="${k}" ${type} value="${esc(val(t[k]))}" autocomplete="off" ${auto ? 'readonly' : ''}></label>`;
@@ -299,7 +333,7 @@
     close: () => dialog.close(), import: importStart, addRow: () => $('#rows').insertAdjacentHTML('beforeend', row()),
     sample: () => { sample = true; data = structuredClone(window.SAMPLE); location.hash = 'home'; render(); },
     disconnect: () => { store(CONF, null); store(DATA, null); conf = data = null; sample = false; dialog.close(); notice(''); render(); },
-    editAccount: (el) => editAccount(el.dataset.name), editTrade: (el) => editTrade(el.dataset.id),
+    editAccount: (el) => editAccount(el.dataset.name), editTrade: (el) => editTrade(el.dataset.id), editMoves: (el) => editMoves(el.dataset.name, el.dataset.fill),
     dropRow: (el) => el.closest('[data-row]').remove(),
     four: () => { const have = new Set($$('#rows [name=code]').map((i) => i.value));
       for (const [code, name] of [['102110', 'TIGER 200'], ['426020', 'TIME 미국S&P500액티브'], ['379810', 'KODEX 미국나스닥100'], ['488770', 'KODEX 머니마켓액티브']]) {
@@ -332,7 +366,7 @@
       const d = await api({ action: 'get' }, c);
       conf = c; store(CONF, c); accept(d);
     }),
-    account: (form) => run(form, () => saveAccount(form)), trade: (form) => run(form, () => saveTrade(form)), importRead: (form) => run(form, () => importRead(form), true),
+    account: (form) => run(form, () => saveAccount(form)), trade: (form) => run(form, () => saveTrade(form)), moves: (form) => run(form, () => saveMoves(form)), importRead: (form) => run(form, () => importRead(form), true),
     importSave: (form) => run(form, async () => { await save({ trades: [...data.trades, ...pending.fresh.map((t) => ({ ...t, id: crypto.randomUUID(), source: '파일' }))] }); pending = null; }),
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });

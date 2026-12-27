@@ -253,3 +253,21 @@ def test_tax_already_in_won(monkeypatch, tmp_path):
             make("외화증권매도", **{**usd, "trd_qty": 1}) | {"trd_orn_fee": 0.09}]
     out = n.to_won(n.settle_moves(n.parse_trades(rows)[0]), tmp_path)
     assert [(t["amount"], t["fee"], t["tax"]) for t in out] == [(2600, 0, 390), (2600, 0, 390), (2600, 0, 390), (130000, 117, 5), (130000, 117, 0)]
+
+
+def test_add_reads_unlisted_account(monkeypatch, tmp_path, capsys):
+    good, bad = "20902987654", "20903987654"
+    n.save_conf(tmp_path, {"url": "u", "key": "k", "accounts": [{"no": "20901987654", "name": "일반계좌", "since": "2020-01-01"}]})
+
+    def fake(path, body, **k):
+        if body["act_no"] == bad:
+            raise NhplugError(f"{bad} 권한 없음", category="http")
+        return {"Output_0": [ROW] if path == n.TRADES else {"tot_aet_amt": 777}}, meta()
+    monkeypatch.setattr(n, "call", fake)
+    numbers = iter(["123", "209-02-987654", bad, ""])
+    monkeypatch.setattr(n.getpass, "getpass", lambda *_: next(numbers))
+    monkeypatch.setattr("builtins.input", lambda *_: "연금저축")
+    assert n.main(["--home", str(tmp_path), "add"]) == 0
+    out = capsys.readouterr().out
+    assert [(a["name"], a["since"]) for a in json.loads((tmp_path / "note.json").read_text())["accounts"]] == [("일반계좌", "2020-01-01"), ("연금저축", "2020-01-01")]
+    assert "***-02-******" in out and "읽히지 않습니다" in out and "987654" not in out and "777" not in out
