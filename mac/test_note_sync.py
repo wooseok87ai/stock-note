@@ -243,3 +243,13 @@ def test_name_adds_one_account(monkeypatch, tmp_path, capsys):
     assert run("06", "추가저축") == 0 and run("06", "추가저축") == 0 and run("06", "일반계좌") == 1 and run("99", "없음") == 1
     accounts = json.loads((tmp_path / "note.json").read_text())["accounts"]
     assert [(a["name"], a["since"]) for a in accounts] == [("일반계좌", "2020-01-01"), ("추가저축", "2020-01-01")] and "20906987654" not in capsys.readouterr().out
+
+
+def test_tax_already_in_won(monkeypatch, tmp_path):
+    monkeypatch.setattr(n, "fetch_rates", lambda *a: {"2026-12-24": 1300.0})
+    usd = {"cur_cd": "USD", "ral_trd_dt": "20261224"}
+    rows = [make("외화배당금입금", **usd, trd_qty=0, trd_amt=2, tax_sum=390), make("외화배당금입금", **usd, trd_qty=0, trd_amt=2, tax_sum=0.3),
+            make("외화배당금입금", **usd, trd_qty=0, trd_amt=1.7, tax_sum=0.3), make("외화증권매도", **{**usd, "trd_qty": 1}, tax_sum=5) | {"trd_orn_fee": 117},
+            make("외화증권매도", **{**usd, "trd_qty": 1}) | {"trd_orn_fee": 0.09}]
+    out = n.to_won(n.settle_moves(n.parse_trades(rows)[0]), tmp_path)
+    assert [(t["amount"], t["fee"], t["tax"]) for t in out] == [(2600, 0, 390), (2600, 0, 390), (2600, 0, 390), (130000, 117, 5), (130000, 117, 0)]

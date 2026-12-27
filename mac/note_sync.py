@@ -36,7 +36,7 @@ ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS}
 NATIONS = {"200": ("미국", "USD"), "070": ("일본", "JPY"), "120": ("홍콩", "HKD"), "160": ("상해", "CNY"), "170": ("심천", "CNY")}
 CURRENCIES = {"USD", "JPY", "HKD", "CNY", "EUR", "GBP"}
 FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
-READ_VERSION = 3           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
+READ_VERSION = 4           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
 DEBT = "신용으로 빌린 돈"    # 앱(app.js)은 수량이 음수인 줄을 빚으로 본다
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
@@ -212,6 +212,12 @@ def fetch_rates(cur: str, start: date, end: date) -> dict[str, float]:
     return out
 
 
+def in_won(t: dict) -> set[str]:
+    """외화 거래의 세금과 수수료가 이미 원화로 적혀 있는지. 외화라면 있을 수 없을 만큼 크면 원화로 본다."""
+    base, trade = abs(t["amount"]), t["type"] in ("매수", "매도")
+    return {k for k, limit in (("tax", 0.01 if trade else 0.5), ("fee", 0.05 if trade else 0.5)) if base and t[k] > base * limit}
+
+
 def to_won(trades: list[dict], home: Path) -> list[dict]:
     """외화 거래를 그날 환율의 원화로 바꾼다. 한 번 쓴 환율은 저장해, 다시 읽어도 금액이 바뀌지 않게 한다."""
     path = home / "fx.json"
@@ -239,7 +245,10 @@ def to_won(trades: list[dict], home: Path) -> list[dict]:
         t, cur = dict(t), t.get("cur")
         t.pop("cur", None)
         if cur:
-            t |= {k: round(t[k] * saved[cur][t["date"]], 2) for k in ("price", "amount", "fee", "tax")}
+            rate, already = saved[cur][t["date"]], in_won(t)
+            t |= {k: round(t[k] * (1 if k in already else rate), 2) for k in ("price", "amount", "fee", "tax")}
+        if t["type"] == "배당" and 0.165 < t["tax"] / (abs(t["amount"]) or 1) < 0.2:
+            t["amount"] = tidy(round(t["amount"] + t["tax"], 2))      # 세율 15~15.4%가 17.6~18.2%로 보이면 이미 세금을 뺀 금액이다
         out.append(t)
     return out
 
@@ -579,6 +588,14 @@ def cmd_check(args) -> int:
             rows += tell(f"거래 {since}~{to}", TRADES, trade_body(no, since, to), no)
             to = since - timedelta(days=1)
         compare(no, any(not won(r.get("cur_cd")) for r in rows))
+        shares: dict[tuple, list] = {}
+        for t in parse_trades(rows)[0]:
+            for k, label in (("tax", "세금"), ("fee", "수수료")):
+                if t[k] and t["amount"]:
+                    unit = f"{t['cur']}, {label} 단위는 {'원화' if k in in_won(t) else '외화'}로 봄" if t.get("cur") else f"원화, {label}"
+                    shares.setdefault((t["type"], unit), []).append(t[k] / abs(t["amount"]))
+        for (what, unit), v in sorted(shares.items()):
+            print(f"    적힌 숫자끼리의 비율: {what}, {unit}, 가운데값 {sorted(v)[len(v) // 2] * 100:.3f}%, {len(v)}건")
         groups: dict[tuple, int] = {}
         for r in rows:
             foreign, what, qty, amount = not won(r.get("cur_cd")), kind(r.get("sps_cd_krl_anm")), num(r.get("trd_qty")), num(r.get("trd_amt"))
