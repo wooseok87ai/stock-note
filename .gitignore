@@ -1,0 +1,8 @@
+note.json
+.env
+*.db
+*.xls
+*.xlsx
+*.csv
+__pycache__/
+.pytest_cache/

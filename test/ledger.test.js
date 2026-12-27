@@ -1,0 +1,46 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const L = require('../lib/ledger.js');
+const T = (date, type, qty, price, x = {}) => ({ date, account: '단기', type, code: '005930', name: '삼성전자', qty, price, amount: qty * price, fee: 0, tax: 0, ...x });
+
+test('이동평균 원가와 수수료, 세금으로 실현 손익을 구한다', () => {
+  const { rows, positions } = L.build([T('2026-01-02', '매수', 10, 100, { fee: 10 }), T('2026-01-03', '매수', 10, 200), T('2026-01-05', '매도', 10, 300, { fee: 5, tax: 6 })]);
+  assert.equal(rows[2].pnl, 3000 - 11 - 1505);
+  assert.equal(positions[0].qty, 10); assert.equal(positions[0].cost, 1505);
+});
+test('산 기록이 모자라면 손익을 지어내지 않는다', () => {
+  const { rows } = L.build([T('2026-01-02', '매수', 5, 100), T('2026-01-03', '매도', 10, 200)]);
+  assert.equal(rows[1].pnl, null);
+  const s = L.summarize(rows); assert.equal(s.unknown, 1); assert.equal(s.pnl, 0);
+});
+test('원가 없는 입고 뒤의 매도도 모름으로 둔다', () => {
+  const { rows } = L.build([T('2026-01-02', '입고', 5, 0), T('2026-01-03', '매도', 5, 200)]);
+  assert.equal(rows[1].pnl, null);
+});
+test('순서가 뒤섞여도 날짜순으로, 같은 날은 매수부터 계산한다', () => {
+  const { rows } = L.build([T('2026-01-03', '매도', 1, 120), T('2026-01-03', '매수', 1, 100)]);
+  assert.equal(rows[1].pnl, 20);
+});
+test('계좌가 다르면 원가를 섞지 않는다', () => {
+  const { rows } = L.build([T('2026-01-02', '매수', 1, 100, { account: '연금' }), T('2026-01-03', '매도', 1, 120)]);
+  assert.equal(rows[1].pnl, null);
+});
+test('이름만 있는 줄도 같은 종목으로 묶는다', () => {
+  const { rows } = L.build([T('2026-01-02', '매수', 1, 100, { code: '' }), T('2026-01-03', '매도', 1, 120)]);
+  assert.equal(rows[1].pnl, 20);
+});
+test('같은 파일을 두 번 넣어도 늘지 않고, 똑같은 체결 두 건은 둘 다 남는다', () => {
+  const file = [T('2026-01-02', '매수', 1, 100), T('2026-01-02', '매수', 1, 100)];
+  assert.equal(L.onlyNew([], file).length, 2);
+  assert.equal(L.onlyNew(file, file).length, 0);
+  assert.equal(L.onlyNew(file.slice(1), file).length, 1);
+});
+test('오늘 손익과 평가 손익', () => {
+  const v = L.valueOf({ qty: 10, avg: 90, price: 110, change: 10 });
+  assert.equal(Math.round(v.today), 100); assert.equal(v.gain, 200);
+  assert.equal(L.valueOf({ qty: 1, avg: 90, price: null, manual: 0 }).value, null);
+  assert.equal(L.valueOf({ qty: 2, avg: 0, price: null, manual: 50 }).value, 100);
+});
+test('이동평균선', () => {
+  const m = L.market(Array.from({ length: 210 }, (_, i) => ({ date: String(1000 + i), close: i + 1 })));
+  assert.equal(m.last.ma60, (151 + 210) / 2); assert.equal(m.last.ma200, (11 + 210) / 2); assert.equal(m.rows[198].ma200, null);
+});

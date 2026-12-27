@@ -1,0 +1,47 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const I = require('../lib/importer.js'), XLSX = require('../vendor/xlsx.full.min.js');
+const read = (table, acc = '단기') => { const f = I.detect(table); return I.parse(table, f, acc); };
+
+test('한 줄 표: 제목 줄과 합계 줄, 계좌번호 칸을 건너뛴다', () => {
+  const r = read([['계좌번호', '123-45-678901'], ['거래일자', '계좌번호', '거래구분', '종목명', '종목코드', '수량', '단가', '거래금액', '수수료', '거래세', '농특세'],
+    ['2026.12.24', '123-45-678901', 'KOSPI매도', '삼성전자', 'A005930', '10', '183,700', '1,837,000', '183', '900', '2,755'],
+    ['2026.12.01', '123-45-678901', 'KOSPI매수', '삼성전자', '5930', '10', '170,000', '1,700,000', '170', '', ''],
+    ['합계', '', '', '', '', '', '', '3,537,000', '353', '', '']]);
+  assert.deepEqual(r.trades.map((t) => [t.date, t.type, t.code, t.qty, t.price, t.tax]), [['2026-12-01', '매수', '005930', 10, 170000, 0], ['2026-12-24', '매도', '005930', 10, 183700, 3655]]);
+  assert.equal(r.skipped.date, 1);
+  assert.ok(!JSON.stringify(r).includes('678901'));
+});
+test('두 줄짜리 표', () => {
+  const r = read([['거래일자', '거래유형', '종목명', '수량', '거래금액', '수수료'], ['', '적요', '종목코드', '단가', '정산금액', '세금'],
+    ['20261224', '주식매수', 'TIGER 200', '37', '3,009,580', '300'], ['', '현금매수', '102110', '81,340', '3,009,880', '0'],
+    ['20261226', '배당금', 'TIGER 200', '0', '10,000', '0'], ['', 'ETF분배금입금', '102110', '0', '8,460', '1,540']]);
+  assert.deepEqual(r.trades.map((t) => [t.date, t.type, t.code, t.qty, t.price, t.amount, t.tax]),
+    [['2026-12-24', '매수', '102110', 37, 81340, 3009580, 0], ['2026-12-26', '배당', '102110', 0, 0, 10000, 1540]]);
+});
+test('입출금 상대 이름은 남기지 않고, 취소와 외화는 뺀다', () => {
+  const r = read([['일자', '구분', '종목명', '수량', '단가', '금액', '통화'], ['2026-12-01', '이체입금', '홍길동', '', '', '2,000,000', 'KRW'],
+    ['2026-12-02', '매수취소', '삼성전자', '1', '1', '1', 'KRW'], ['2026-12-03', '매수', 'APPLE', '1', '200', '200', 'USD']]);
+  assert.equal(r.trades.length, 1); assert.equal(r.trades[0].name, ''); assert.deepEqual([r.skipped.cancelled, r.skipped.foreign], [1, 1]);
+});
+test('정산금액만 있으면 거래금액을 되돌려 구한다', () => {
+  const r = read([['거래일', '구분', '종목명', '수량', '정산금액', '수수료', '세금'], ['2026-12-01', '매도', '가', '10', '990', '4', '6']]);
+  assert.equal(r.trades[0].amount, 1000); assert.equal(r.trades[0].price, 100);
+});
+test('머리글이 없으면 null', () => assert.equal(I.detect([['가', '나'], ['1', '2']]), null));
+test('엑셀, 속이 HTML인 xls, EUC-KR CSV를 읽는다', () => {
+  const rows = [['거래일자', '거래구분', '종목명', '종목코드', '수량', '단가', '거래금액'], ['2026-12-24', '매수', '삼성전자', '005930', 3, 183700, 551100]];
+  for (const bookType of ['xlsx', 'xls', 'csv', 'html']) {
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'S');
+    const bytes = new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType }));
+    const f = I.fromFile(XLSX, bytes, bookType === 'csv' ? 'a.csv' : 'a.xls');
+    const t = I.parse(f.table, f.found, 'a').trades[0];
+    assert.deepEqual([t.date, t.type, t.name, t.code, t.qty, t.price], ['2026-12-24', '매수', '삼성전자', '005930', 3, 183700], bookType);
+  }
+  const euc = new Uint8Array([...Buffer.from('b0c5b7a1c0cfc0da2cb1b8bad02cc1beb8f1b8ed2cbcf6b7ae2cb4dcb0a10a', 'hex'), ...Buffer.from('2026-12-24,'), 0xb8, 0xc5, 0xbc, 0xf6, ...Buffer.from(',ABC,5,100\n')]);
+  const f = I.fromFile(XLSX, euc, 'a.csv');
+  assert.equal(I.parse(f.table, f.found, 'a').trades[0].type, '매수');
+  const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(rows); ws.A2 = { t: 'n', v: 46380, z: 'm/d/yy' };
+  XLSX.utils.book_append_sheet(wb, ws, 'S');
+  const g = I.fromFile(XLSX, new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })), 'a.xlsx');
+  assert.equal(I.parse(g.table, g.found, 'a').trades[0].date, '2026-12-24');
+});
