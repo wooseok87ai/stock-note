@@ -46,3 +46,4 @@ details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;f
 form:not([data-kind=IRP]) .irp{display:none}.check{display:flex;gap:8px;align-items:center}.check input{width:20px;height:20px;min-height:0;flex:none;margin:0}
 .orders label{color:inherit}
 .pick{display:flex}.pick button{min-height:40px;padding:0 14px;border-radius:0}.pick button:first-child{border-radius:6px 0 0 6px}.pick button:last-child{border-radius:0 6px 6px 0;border-left:0}.pick button[aria-pressed=true]{background:var(--panel);border-color:var(--panel);color:var(--on)}dd small{font-size:13px;font-weight:400;color:var(--soft)}
+.calc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end;margin-top:8px}form[data-form=calc]{margin:16px 0}form[data-form=calc] .msg:empty{display:none}
