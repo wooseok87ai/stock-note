@@ -273,15 +273,15 @@ def test_add_reads_unlisted_account(monkeypatch, tmp_path, capsys):
     assert "***-02-******" in out and "읽히지 않습니다" in out and "987654" not in out and "777" not in out
 
 
-def dollars(monkeypatch, rows, head, krw_dca=1000):
+def dollars(monkeypatch, rows, head):
     monkeypatch.setattr(n, "fetch_rates", lambda *a: {"2026-12-24": 1330.0})
     stock = {"iem_nm": "애플", "cns_bse_bnc_qty": 2, "krw_abk_amt": 400, "krw_eal_amt": 600}
     monkeypatch.setattr(n, "call", lambda path, body, **k: (
         {"Output_0": head, "Output_1": rows} if path == n.ASSETS else {} if path == n.BALANCE
-        else {"Output_0": {"krw_dca": krw_dca}, "Output_1": [stock] if body["fc_sec_trd_nat_cd"] == "200" else []}, meta()))
+        else {"Output_0": {"krw_dca": 0}, "Output_1": [stock] if body["fc_sec_trd_nat_cd"] == "200" else []}, meta()))
     info = {}
     held, cash, note = n.fetch_assets("1", True, info)
-    return [(h["name"], h["qty"], round(h["qty"] * h["manual"])) for h in held], cash, note, n.net_gap(held, cash, info["net"])
+    return [(h["name"], h["qty"], round(h["qty"] * h["manual"])) for h in held], cash, note, n.net_gap(held, cash, info["net"], info["fx"])
 
 
 @pytest.mark.parametrize("name, cur", [("달러", "USD"), ("미국 달러(USD)", "USD"), ("USD", "USD"), ("외화RP대기", "USD"), ("달러", "KRW")])
@@ -290,11 +290,13 @@ def test_dollar_cash_is_counted_once(monkeypatch, name, cur):
     coin = {"iem_nm": name, "itg_bnc_qty": 100, "eal_amt": 134000, "cur_cd": cur}
     right = ([("애플", 2, 600), ("달러 예수금", 100, 134000)], 1000, "", "앱 계산이 증권사보다 +0.00%")
     assert dollars(monkeypatch, [apple, coin], {"nxt2_dd_dca": 1000, "krw_tsl_fc_dca": 134000, "nas_amt": 135600}) == right
-    # 국내 잔고의 예수금에 외화가 이미 더해져 있는 경우
-    assert dollars(monkeypatch, [apple, coin], {"nxt2_dd_dca": 135000, "krw_tsl_fc_dca": 134000, "nas_amt": 135600}) == right
+    # 현금은 증권 앱의 D+2 예수금 그대로이고, 순자산과의 차이가 외화만큼이면 알린다
+    held, cash, _, gap = dollars(monkeypatch, [apple, coin], {"nxt2_dd_dca": 135000, "krw_tsl_fc_dca": 134000, "nas_amt": 135600})
+    assert held == right[0] and cash == 135000 and "외화예수금과 같음" in gap
 
 
 def test_dollar_named_stock_and_no_dollar_row(monkeypatch):
+    monkeypatch.setattr(n, "fetch_rates", lambda *a: {"2026-12-24": 1330.0})
     money, rest = n.split_money([{"iem_nm": "달러 제너럴", "itg_bnc_qty": 3, "cur_cd": "USD"}], 134000)
     assert money == [] and len(rest) == 1
     held, cash, _, _ = dollars(monkeypatch, [], {"nxt2_dd_dca": 1000, "krw_tsl_fc_dca": 134000, "nas_amt": 135600})
