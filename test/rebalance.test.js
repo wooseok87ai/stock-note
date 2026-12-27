@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert/strict');
-const { plan } = require('../lib/rebalance.js');
+const R = require('../lib/rebalance.js'), { plan } = R;
 const P = [81340, 28490, 24645, 102845], T = [.25, .25, .25, .25];
 const run = (qty, cash, prices = P, target = T, band = .05) =>
   plan({ cash, band, items: prices.map((price, i) => ({ name: 'E' + i, price, qty: qty[i], target: target[i] })) });
@@ -49,5 +49,30 @@ test('무작위 2만 번: 현금이 마이너스가 되지 않고 범위 안으�
       // 1주 가격과 여유분만큼의 오차는 허용한다
       assert.ok(Math.abs(x.weightAfter - x.target) <= .05 + 3 * Math.max(...prices) / r.total + .005, JSON.stringify(r));
     }
+  }
+});
+
+const items = (qty, prices, target, safe = []) => qty.map((q, i) => ({ name: 'E' + i, code: String(i), qty: q, price: prices[i], target: target[i], safe: safe.includes(i) }));
+test('매달 매수: 팔지 않고 가장 모자란 것부터 산다', () => {
+  const r = R.buy({ items: items([30, 20, 25, 25], [1e4, 1e4, 1e4, 1e4], T), cash: 100300 });
+  assert.deepEqual(r.rows.map((x) => x.move), [0, 7, 2, 1]);
+  assert.ok(r.cashAfter >= 0 && r.orders.every((o) => o.side === '매수'));
+});
+test('매달 매수: IRP는 위험자산이 70%를 넘지 않는다', () => {
+  const it = items([35, 35, 0, 25], [1e4, 1e4, 1e4, 1e4], [.2, .2, .3, .3], [3]);
+  const r = R.buy({ items: it, cash: 50000, riskLimit: .7 });
+  assert.equal(r.rows[2].move, 0);
+  assert.equal(r.rows[3].move, 4);
+  assert.equal(r.capped, true);
+  assert.equal(R.buy({ items: it, cash: 50000 }).rows[2].move, 4);
+});
+test('매달 매수: 무작위로도 현금과 한도를 지킨다', () => {
+  let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 3000; k++) {
+    const prices = P.map((p) => Math.round(p * (.5 + rnd()))), r = R.buy({ items: items(prices.map((p) => Math.floor(rnd() * 3e6 / p)), prices, [.23, .23, .24, .3], [3]), cash: Math.floor(rnd() * 2e6), riskLimit: .7 });
+    if (r.errors.length) continue;
+    assert.ok(r.cashAfter >= 0);
+    const bought = r.rows.slice(0, 3).some((x) => x.move), risky = r.rows.slice(0, 3).reduce((a, x) => a + x.weightAfter, 0);
+    assert.ok(!bought || risky <= .7 + 1e-9);
   }
 });

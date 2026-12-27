@@ -51,3 +51,8 @@ test('빌린 돈에 낸 이자는 비용으로 센다', () => {
   const { trades } = I.parse(table, I.detect(table), '일반');
   assert.deepEqual(trades.map((t) => [t.type, t.amount]), [['이자', -500], ['이자', 30]]);
 });
+
+test('붙여넣은 글에서 코드, 이름, 비중을 읽는다', () => {
+  assert.deepEqual(I.targets('지금 종목이 486450\tSOL 미국A 25%\n0023A0\tSOL 양자TOP10 15%0015B0\tKoAct 나스닥액티브30%\n434060\tKODEX TDF2050액티브30% 이렇게'),
+    [{ code: '486450', name: 'SOL 미국A', target: 25 }, { code: '0023A0', name: 'SOL 양자TOP10', target: 15 }, { code: '0015B0', name: 'KoAct 나스닥액티브', target: 30 }, { code: '434060', name: 'KODEX TDF2050액티브', target: 30 }]);
+});
