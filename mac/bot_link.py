@@ -1,4 +1,4 @@
-"""SOXX 자동매매 프로그램의 상태를 '내 증권' 앱에 보여 주고, 앱에서 누른 정지와 시작을 전한다.
+"""자동매매 프로그램(soxx_rule.py)의 상태를 '내 증권' 앱에 보여 주고, 앱에서 누른 정지와 시작을 전한다.
 
     python bot_link.py watch       계속 돌면서 상태를 보낸다 (자동 실행용)
     python bot_link.py show        지금 보낼 상태를 화면에 보여 주기만 한다
@@ -103,7 +103,12 @@ def last_words(log: Path) -> str:
     at = max((i for i, s in enumerate(lines) if re.match(r"\[[\d :-]+\] 기준일 ", s)), default=None)
     if at is None:
         return ""
-    return hide(re.sub(r"^\[.*?\] ", "", lines[at]) + (" · " + lines[at + 1] if at + 1 < len(lines) and lines[at + 1].startswith("SOXX ") else ""))
+    more = []
+    for s in lines[at + 1:at + 4]:              # 신호를 보는 종목마다 한 줄씩 이어진다
+        if not re.match(r"[A-Z]{2,5} \d", s):
+            break
+        more.append(s)
+    return "\n".join(hide(s) for s in [re.sub(r"^\[.*?\] ", "", lines[at]), *more])
 
 
 def look(bot: Path, now: datetime, agent: Path | None = None) -> dict:
@@ -314,7 +319,7 @@ def cmd_auto_off(_args) -> int:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description="SOXX 자동매매 상태를 앱에 보여 주기")
+    p = argparse.ArgumentParser(description="자동매매 상태를 앱에 보여 주기")
     p.add_argument("--home", type=Path, default=HOME)
     p.add_argument("command", choices=["watch", "show", "auto-on", "auto-off"])
     args = p.parse_args(argv)

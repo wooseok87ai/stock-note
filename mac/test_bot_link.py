@@ -133,5 +133,5 @@ def test_quiet_leaves_room_for_the_program():
 
 
 def test_follows_the_real_programs_log(bot):
-    (bot / "soxx.log").write_text("[2026-12-28 23:50] 기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\n정지 상태\n", encoding="utf-8")
-    assert b.last_words(bot / "soxx.log") == "기준일 2026-12-24 · 신호: 전부 현금 · SOXX 141.76달러, 200일 평균 163.00달러"
+    (bot / "soxx.log").write_text("[2026-12-28 23:50] 기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\nQQQ 600.10달러\nSPY 700.20달러\n정지 상태\n", encoding="utf-8")
+    assert b.last_words(bot / "soxx.log") == "기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\nQQQ 600.10달러\nSPY 700.20달러"

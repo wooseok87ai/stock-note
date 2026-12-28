@@ -123,13 +123,13 @@
     const lines = [lost ? `마지막 소식은 ${ago(age)}입니다. iMac이 꺼졌거나 잠들었을 수 있고, 그동안은 사고파는 주문이 나가지 않을 수 있습니다.` : '', s.state === 'stop' ? (s.canStart ? '새로 사지도, 신호가 나와도 팔지도 않습니다.' : `이유: ${s.reason || '모름'}. iMac에서 확인하고 resume으로 풀어 주세요.`) : '', s.state === 'off' ? '켜는 것은 iMac에서만 할 수 있습니다.' : '', ...(s.warn || [])].filter(Boolean);
     const held = (s.held || []).map((h) => `<li><div class="item"><b>${esc(h.code)}</b><b class="num">${cnt(h.qty)}주</b><small>평균 ${usd(h.avg)}</small><span></span></div></li>`).join('');
     const mark = (o) => (o.filled ? `${cnt(o.filled)}주 × ${usd(o.price)}` : { done: '체결 안 됨', rejected: '거절됨', sent: '체결 기다리는 중', sending: '결과 모름' }[o.status] || esc(o.status));
-    return `<section id="bot"><h2>SOXX·SOXL 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
+    return `<section id="bot"><h2>미국 ETF 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
       ${lines.map((t) => `<p class="small">${esc(t)}</p>`).join('')}
       ${waiting ? `<p class="small"><b>${w.act === 'stop' ? '정지' : '시작'} 요청을 보냈습니다.</b> ${late ? `iMac이 아직 답하지 않았습니다. ${w.act === 'stop' ? '주문이 계속 나갈 수 있으니 급하면 증권 앱을 확인하고 iMac에서 stop을 실행해 주세요.' : ''}` : 'iMac이 받으면 표시가 바뀝니다. 보통 1분 안에 됩니다.'}</p>` : s.done?.result && (s.state !== 'stop' || s.canStart) ? `<p class="small">마지막 요청(${esc((s.done.at || '').slice(5).replace('-', '/'))}): ${esc(s.done.result)}</p>` : ''}
       <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
       ${s.capital ? `<dl class="stats"><div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
       ${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}
-      <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.signal ? `<br>${esc(s.signal)}` : ''}</p>
+      <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>
       ${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}</details></section>`;
   }
   function takeBot(out) { data.bot = out.bot; data.botAt = botAt = Date.now(); if (!sample) store(DATA, data); }

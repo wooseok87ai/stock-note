@@ -1,5 +1,5 @@
 #!/bin/bash
-# SOXX 자동매매를 앱에 연결한다. 그냥 실행하면 연결하고 늘 돌게 한다. 뒤에 show, auto-off를 붙일 수 있다.
+# 자동매매를 앱에 연결한다. 그냥 실행하면 연결하고 늘 돌게 한다. 뒤에 show, auto-off를 붙일 수 있다.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="$HOME/StockData/venv/bin/python"
