@@ -1,0 +1,137 @@
+import fcntl
+import json
+import os
+import plistlib
+import sqlite3
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import bot_link as b
+
+NOW = datetime(2026, 12, 28, 23, 52)      # 월요일
+
+
+@pytest.fixture
+def bot(tmp_path, monkeypatch):
+    monkeypatch.setattr(b, "scheduled", lambda *a: True)
+    home = tmp_path / "soxx"
+    home.mkdir()
+    (home / "trade.json").write_text(json.dumps({"mode": "real", "account": "12345678901", "capital": 5000}))
+    (home / "seen.json").write_text(json.dumps({"target": [0, 0], "error": ""}))
+    os.utime(home / "seen.json", (NOW.timestamp() - 60,) * 2)
+    db = sqlite3.connect(home / "book.db")
+    db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("CREATE TABLE orders(id INTEGER PRIMARY KEY, day TEXT, stage TEXT, side TEXT, code TEXT, qty INTEGER, status TEXT, no INTEGER DEFAULT 0, filled INTEGER DEFAULT 0, amount REAL DEFAULT 0, note TEXT DEFAULT '')")
+    db.execute("INSERT INTO meta VALUES('capital','5000')")
+    db.commit()
+    return home
+
+
+def order(bot, side="buy", qty=10, filled=10, amount=1500, status="done", no=7):
+    db = sqlite3.connect(bot / "book.db")
+    db.execute("INSERT INTO orders(day,stage,side,code,qty,status,no,filled,amount) VALUES('20261228','open',?,'SOXX',?,?,?,?,?)", (side, qty, status, no, filled, amount))
+    db.commit()
+
+
+def agent(tmp_path, *times, made=datetime(2026, 12, 20)):
+    path = tmp_path / "agent.plist"
+    path.write_bytes(plistlib.dumps({"StartCalendarInterval": [{"Weekday": d, "Hour": h, "Minute": m} for d, h, m in times]}))
+    os.utime(path, (made.timestamp(),) * 2)
+    return path
+
+
+def test_status_and_book(bot, tmp_path):
+    order(bot)
+    order(bot, "sell", 4, 4, 640)
+    s = b.look(bot, NOW, agent(tmp_path, (1, 23, 50)))
+    assert s["state"] == "on" and s["held"] == [{"code": "SOXX", "qty": 6, "avg": 150}] and s["cash"] == round(5000 - 1501.5 + 639.36, 2)
+    assert "12345678901" not in json.dumps(s)
+    (bot / "trade.json").write_text('{"mode": "alert"}')
+    assert b.look(bot, NOW)["state"] == "off"
+
+
+def test_missed_check_is_shown_only_for_scheduled_times(bot, tmp_path):
+    os.utime(bot / "seen.json", (datetime(2026, 12, 28, 23, 36).timestamp(),) * 2)
+    late = datetime(2026, 12, 28, 23, 58)
+    assert "돌지 않았습니다" in b.look(bot, late, agent(tmp_path, (1, 23, 35), (1, 23, 50)))["warn"][0]
+    assert b.look(bot, NOW, agent(tmp_path, (1, 23, 35), (1, 23, 50)))["state"] == "on"                      # 아직 도는 중일 수 있다
+    assert b.look(bot, datetime(2027, 1, 2, 12), agent(tmp_path, (1, 23, 35)))["state"] == "on"              # 예정이 없던 시간은 오래돼도 괜찮다
+    assert b.look(bot, late, agent(tmp_path, (1, 23, 50), made=datetime(2026, 12, 28, 23, 55)))["state"] == "on"      # 등록하기 전 시각
+
+
+def test_warnings(bot):
+    db = sqlite3.connect(bot / "book.db")
+    db.execute("INSERT INTO meta VALUES('asking','1')")
+    db.commit()
+    (bot / "seen.json").write_text(json.dumps({"error": "계좌 12345678901 오류"}))
+    s = b.look(bot, NOW)
+    assert s["state"] == "warn" and any("묻고" in w for w in s["warn"]) and any("****" in w for w in s["warn"])
+
+
+def test_stop_then_start(bot):
+    assert "멈췄습니다" in b.stop(bot)
+    s = b.look(bot, NOW)
+    assert s["state"] == "stop" and s["canStart"]
+    assert "다시 시작" in b.start(bot) and not (bot / "STOP").exists()
+    (bot / "STOP").write_text("직접 멈춤\n")
+    assert "다시 시작" in b.start(bot)
+
+
+def test_start_is_refused_when_unsafe(bot):
+    (bot / "STOP").write_text("SOXX 주문의 결과를 모릅니다\n")
+    b.stop(bot)                                      # 문제로 멈춘 이유를 덮어쓰지 않는다
+    assert not b.look(bot, NOW)["canStart"] and "resume" in b.start(bot) and "결과를 모릅니다" in (bot / "STOP").read_text()
+    (bot / "STOP").write_text(b.BY_APP)
+    order(bot, status="sending", no=0, filled=0, amount=0)
+    assert "resume" in b.start(bot) and (bot / "STOP").exists()
+    (bot / "trade.json").write_text('{"mode": "alert"}')
+    assert "real-on" in b.start(bot) and (bot / "STOP").exists()
+    (bot / "trade.json").unlink()
+    assert "real-on" in b.start(bot)
+
+
+def test_start_waits_while_program_runs(bot):
+    b.stop(bot)
+    with open(bot / "run.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert b.obey(bot, {"id": "a", "act": "start", "age": 5}, {}) == {}
+    assert b.obey(bot, {"id": "a", "act": "start", "age": 30}, {})["id"] == "a" and not (bot / "STOP").exists()
+
+
+def test_commands_run_once_and_old_start_expires(bot):
+    done = b.obey(bot, {"id": "a", "act": "stop", "age": 99999}, {})
+    assert (bot / "STOP").exists()                   # 정지는 늦게 받아도 따른다
+    (bot / "STOP").unlink()
+    assert b.obey(bot, {"id": "a", "act": "stop", "age": 3}, done) == done and not (bot / "STOP").exists()
+    b.stop(bot)
+    for age in (601, -5, None):
+        assert "10분" in b.obey(bot, {"id": f"b{age}", "act": "start", "age": age}, done)["result"] and (bot / "STOP").exists()
+    assert "따르지" in b.obey(bot, {"id": "c", "act": "real-on", "age": 1}, done)["result"]
+    assert b.obey(bot, None, done) == done
+
+
+def test_turn_reports_result_and_remembers(bot, monkeypatch):
+    sent = []
+
+    def post(home, status):
+        sent.append(status)
+        return {"ok": True, "command": {"id": "x", "act": "stop", "age": 2}}
+    monkeypatch.setattr(b, "post", post)
+    memory = b.turn(bot.parent, {}, NOW)
+    assert len(sent) == 2 and sent[1]["state"] == "stop" and sent[1]["done"]["id"] == "x"
+    assert b.read_json(bot.parent / "botlink.json") == memory
+    b.turn(bot.parent, memory, NOW)
+    assert len(sent) == 3
+
+
+def test_quiet_leaves_room_for_the_program():
+    assert not b.quiet(datetime(2026, 12, 28, 23, 35)) and not b.quiet(datetime(2026, 12, 28, 23, 49)) and b.quiet(datetime(2026, 12, 28, 23, 53)) and b.quiet(datetime(2026, 12, 28, 19, 5))
+
+
+def test_follows_the_real_programs_log(bot):
+    (bot / "soxx.log").write_text("[2026-12-28 23:50] 기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\n정지 상태\n", encoding="utf-8")
+    assert b.last_words(bot / "soxx.log") == "기준일 2026-12-24 · 신호: 전부 현금 · SOXX 141.76달러, 200일 평균 163.00달러"

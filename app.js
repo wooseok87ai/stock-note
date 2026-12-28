@@ -24,7 +24,7 @@
     e.code = out.error;
     throw e;
   }
-  function accept(d) { data = d; if (!sample) store(DATA, d); }
+  function accept(d) { data = d; botAt = Date.now(); d.botAt = botAt; if (!sample) store(DATA, d); }
   async function refresh() {
     if (!conf || sample || busy) return;
     busy = true; $('#refresh').classList.add('busy');
@@ -110,6 +110,51 @@
     <p class="msg bad" role="status"></p><div class="row"><button class="main">연결하기</button><button type="button" data-do="sample">예시로 둘러보기</button></div></form>
     <p class="small">증권사 API 키나 계좌번호는 넣지 마세요. 이 앱은 필요로 하지 않습니다.</p></section>`;
 
+  /* ---------- 자동매매 ---------- */
+  const usd = (n) => (+n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '달러', ago = (s) => (s < 90 ? '방금' : s < 5400 ? `${Math.round(s / 60)}분 전` : s < 129600 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`);
+  const LOST = 240;                       // iMac이 이만큼(초) 소식이 없으면 끊긴 것으로 본다
+  let botAt = data?.botAt || Date.now();  // 저장해 둔 상태는 받은 때부터 나이를 센다
+  const since = () => Math.round((Date.now() - botAt) / 1000);
+  function botBox() {
+    const b = data.bot; if (!b) return '';           // iMac의 연결 프로그램을 설치하기 전
+    const s = b.status, age = b.age + since(), lost = age > LOST, w = b.waiting && { ...b.waiting, age: b.waiting.age + since() };
+    const waiting = w && !(w.act === 'start' && w.age > 660), late = waiting && (lost || w.age > 120);
+    const [tone_, title] = lost ? ['bad', 'iMac과 연락이 끊겼습니다'] : { on: ['good', '정상으로 돌고 있습니다'], warn: ['mid', '돌고 있지만 살펴볼 것이 있습니다'], stop: [s.canStart ? 'idle' : 'bad', s.canStart ? '멈춰 두었습니다' : '문제가 있어 스스로 멈췄습니다'], off: ['idle', '실제 주문이 꺼져 있습니다'] }[s.state] || ['mid', '상태를 알 수 없습니다'];
+    const lines = [lost ? `마지막 소식은 ${ago(age)}입니다. iMac이 꺼졌거나 잠들었을 수 있고, 그동안은 사고파는 주문이 나가지 않을 수 있습니다.` : '', s.state === 'stop' ? (s.canStart ? '새로 사지도, 신호가 나와도 팔지도 않습니다.' : `이유: ${s.reason || '모름'}. iMac에서 확인하고 resume으로 풀어 주세요.`) : '', s.state === 'off' ? '켜는 것은 iMac에서만 할 수 있습니다.' : '', ...(s.warn || [])].filter(Boolean);
+    const held = (s.held || []).map((h) => `<li><div class="item"><b>${esc(h.code)}</b><b class="num">${cnt(h.qty)}주</b><small>평균 ${usd(h.avg)}</small><span></span></div></li>`).join('');
+    const mark = (o) => (o.filled ? `${cnt(o.filled)}주 × ${usd(o.price)}` : { done: '체결 안 됨', rejected: '거절됨', sent: '체결 기다리는 중', sending: '결과 모름' }[o.status] || esc(o.status));
+    return `<section id="bot"><h2>SOXX·SOXL 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
+      ${lines.map((t) => `<p class="small">${esc(t)}</p>`).join('')}
+      ${waiting ? `<p class="small"><b>${w.act === 'stop' ? '정지' : '시작'} 요청을 보냈습니다.</b> ${late ? `iMac이 아직 답하지 않았습니다. ${w.act === 'stop' ? '주문이 계속 나갈 수 있으니 급하면 증권 앱을 확인하고 iMac에서 stop을 실행해 주세요.' : ''}` : 'iMac이 받으면 표시가 바뀝니다. 보통 1분 안에 됩니다.'}</p>` : s.done?.result && (s.state !== 'stop' || s.canStart) ? `<p class="small">마지막 요청(${esc((s.done.at || '').slice(5).replace('-', '/'))}): ${esc(s.done.result)}</p>` : ''}
+      <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
+      ${s.capital ? `<dl class="stats"><div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
+      ${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}
+      <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.signal ? `<br>${esc(s.signal)}` : ''}</p>
+      ${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}</details></section>`;
+  }
+  function takeBot(out) { data.bot = out.bot; data.botAt = botAt = Date.now(); if (!sample) store(DATA, data); }
+  function drawBot() {
+    const el = $('#bot'); if (!el) return;
+    const was = $('details', el)?.open; el.outerHTML = botBox();
+    if (was) $('#bot details').open = true;
+  }
+  // 계좌 화면을 보고 있을 때만 새로 묻는다. 요청을 보낸 뒤에는 자주 묻는다
+  let botNext = 0, botBusy = false;
+  async function pollBot() {
+    if (document.hidden || !conf || sample || !data?.bot || !$('#bot') || botBusy || busy || Date.now() < botNext) return;
+    botBusy = true;
+    try { takeBot(await api({ action: 'bot' })); } catch { /* 마지막 소식의 나이가 계속 늘어 끊긴 것으로 보인다 */ }
+    botBusy = false; botNext = Date.now() + (data?.bot?.waiting ? 8000 : 30000);
+    drawBot();
+  }
+  setInterval(pollBot, 4000);
+  function botAsk(act) {
+    const holding = data.bot.status.held?.length;
+    open(`<form data-form="bot" data-act="${act}"><h2>${act === 'stop' ? '자동매매를 멈출까요?' : '자동매매를 다시 시작할까요?'}</h2>
+      ${act === 'stop' ? `<p>iMac이 1분 안에 받아 새 주문을 막습니다.</p><p>${holding ? '<b>지금 가진 종목은 팔지 않고 그대로 둡니다.</b> 멈춘 동안에는 파는 신호가 나와도 팔지 않습니다.' : '멈춘 동안에는 사는 신호가 나와도 사지 않습니다.'} 이미 나간 주문은 증권 앱에서 직접 취소해야 합니다.</p>`
+        : `<p>iMac에서 켜 둔 계좌와 맡긴 돈 ${usd(data.bot.status.capital)} 그대로 다시 돕니다.</p><p><b>신호가 나오면 확인을 묻지 않고 실제 주문이 나갑니다.</b></p>`}${foot(act === 'stop' ? '정지하기' : '시작하기')}</form>`);
+  }
+
   function home() {
     const list = data.accounts.map(account);
     if (!list.length) return `<section><h2>계좌가 아직 없습니다</h2><p>iMac 프로그램을 설정하면 계좌와 보유 종목이 저절로 채워집니다. 직접 만들어도 됩니다.</p><button class="main" data-do="editAccount" data-name="">계좌 만들기</button></section>`;
@@ -119,6 +164,7 @@
       <div><dt>평가 손익</dt><dd class="num ${tone(sum('gain'))}">${sign(sum('gain'))}${sum('cost') ? ` <span>(${pct(sum('gain') / sum('cost'))})</span>` : ''}</dd></div></dl>
       ${debt ? `<p class="small" style="margin-top:12px">신용으로 빌린 돈 ${won(debt)}을 뺀 금액입니다.</p>` : ''}
       ${missing ? `<p class="small" style="margin-top:12px">현재가를 모르는 종목 ${missing}개는 합계에서 뺐습니다.</p>` : ''}</section>
+      ${botBox()}
       ${list.map((x) => `<section><div class="head"><h2>${esc(x.a.name)}</h2><button class="text" data-do="editAccount" data-name="${esc(x.a.name)}">고치기</button></div>
       <p><b class="num">${won(x.total)}</b> <span class="num ${tone(x.today)}">오늘 ${sign(x.today)}</span></p>
       ${x.a.autoNote ? `<p class="small">iMac 알림: ${esc(x.a.autoNote)}</p>` : ''}
@@ -429,6 +475,7 @@
     sample: () => { sample = true; data = structuredClone(window.SAMPLE); location.hash = 'home'; render(); },
     disconnect: () => { store(CONF, null); store(DATA, null); conf = data = null; sample = false; dialog.close(); notice(''); render(); },
     editAccount: (el) => editAccount(el.dataset.name), editTrade: (el) => editTrade(el.dataset.id), editMoves: (el) => editMoves(el.dataset.name, el.dataset.fill),
+    botAsk: (el) => botAsk(el.dataset.act),
     closeCalc: (el) => { delete view.calc[el.dataset.name]; render(); },
     dropRow: (el) => el.closest('[data-row]').remove(),
     pasteRows: () => { const got = I.targets($('[name=paste]', dialog).value), msg = $('.msg', dialog);
@@ -472,6 +519,10 @@
       if (!/^https:\/\/script\.google\.com\/[\w./-]+\/exec$/.test(c.url)) throw new Error('https://script.google.com/ 으로 시작하고 /exec로 끝나는 주소를 넣어 주세요.');
       const d = await api({ action: 'get' }, c);
       conf = c; store(CONF, c); accept(d);
+    }),
+    bot: (form) => run(form, async () => {
+      if (sample) { const s = data.bot.status, stop = form.dataset.act === 'stop'; Object.assign(s, { state: stop ? 'stop' : 'on', canStart: stop, reason: '앱에서 멈춤' }); return; }
+      takeBot(await api({ action: 'command', act: form.dataset.act })); botNext = Date.now() + 5000;
     }),
     account: (form) => run(form, () => saveAccount(form)), trade: (form) => run(form, () => saveTrade(form)), moves: (form) => run(form, () => saveMoves(form)), calc: (form) => run(form, () => calculate(form), true), importRead: (form) => run(form, () => importRead(form), true),
     importSave: (form) => run(form, async () => { await save({ trades: [...data.trades, ...pending.fresh.map((t) => ({ ...t, id: crypto.randomUUID(), source: '파일' }))] }); pending = null; }),

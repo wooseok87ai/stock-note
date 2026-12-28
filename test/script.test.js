@@ -61,3 +61,21 @@ test('신용으로 산 것과 현금으로 산 것은 따로 두고, 목표 비�
   sync(s, [{ name: '일반', holdings: [h('삼성전자 (신용)', 2), h('삼성전자', 3), { code: '', name: '신용으로 빌린 돈', qty: -1, avg: 150, manual: 150 }], cash: 0 }]);
   assert.deepEqual(s.post({ key: s.app, action: 'get' }).holdings.map((x) => [x.name, x.qty, x.target]), [['삼성전자 (신용)', 2, null], ['삼성전자', 3, 100], ['신용으로 빌린 돈', -1, null]]);
 });
+
+test('자동매매 상태와 시작·정지', () => {
+  const s = fake(), beat = (status = { state: 'on' }) => s.post({ key: s.mac, action: 'beat', status });
+  assert.equal(s.post({ key: s.app, action: 'get' }).bot, null);
+  assert.equal(beat().command, null);
+  // iMac 키로는 요청을 만들 수 없고, 앱 키로는 상태를 꾸밀 수 없다
+  assert.equal(s.post({ key: s.mac, action: 'command', act: 'start' }).error, 'unauthorized');
+  assert.equal(s.post({ key: s.mac, action: 'bot' }).error, 'unauthorized');
+  assert.equal(s.post({ key: s.app, action: 'beat', status: {} }).error, 'unauthorized');
+  assert.equal(s.post({ key: s.app, action: 'command', act: 'real-on' }).ok, false);
+  const sent = s.post({ key: s.app, action: 'command', act: 'stop' });
+  assert.equal(sent.bot.waiting.act, 'stop');
+  const c = beat().command;
+  assert.equal(c.act, 'stop'); assert.ok(c.age >= 0 && c.age < 5);
+  beat({ state: 'stop', done: { id: c.id } });
+  const b = s.post({ key: s.app, action: 'bot' }).bot;
+  assert.equal(b.waiting, null); assert.equal(b.status.state, 'stop'); assert.ok(b.age < 5);
+});

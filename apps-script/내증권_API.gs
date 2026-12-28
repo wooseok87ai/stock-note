@@ -41,9 +41,12 @@ function doPost(e) {
   try {
     var q = JSON.parse(e.postData.contents), props = PropertiesService.getScriptProperties();
     var app = same_(q.key, props.getProperty('APP_KEY')), mac = same_(q.key, props.getProperty('MAC_KEY'));
-    // iMac 키로는 기록만 넣을 수 있고 읽지는 못한다
-    if (!(app && (q.action === 'get' || q.action === 'put')) && !(mac && (q.action === 'sync' || q.action === 'ping'))) return json_({ ok: false, error: 'unauthorized' });
+    // iMac 키로는 기록을 넣고 앱에서 누른 시작과 정지만 받을 수 있다. 계좌와 거래는 읽지 못한다
+    if (!(app && ['get', 'put', 'bot', 'command'].indexOf(q.action) >= 0) && !(mac && ['sync', 'ping', 'beat'].indexOf(q.action) >= 0)) return json_({ ok: false, error: 'unauthorized' });
     if (q.action === 'ping') return json_({ ok: true });
+    if (q.action === 'beat') return json_(beat_(props, q.status));
+    if (q.action === 'command') command_(props, q.act);
+    if (q.action === 'bot' || q.action === 'command') return json_({ ok: true, bot: bot_(props) });
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -60,6 +63,7 @@ function readAll_() {
   var out = { ok: true, at: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'), revs: {} };
   for (var t in TABLES) { out[t] = read_(t); out.revs[t] = rev_(t, out[t]); }
   out.market = readMarket_();
+  out.bot = bot_(PropertiesService.getScriptProperties());
   var paper = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAPER_SHEET);
   out.paper = null;
   if (paper) { try { out.paper = JSON.parse(paper.getRange(2, 1).getValue()); } catch (err) { out.paper = null; } }
@@ -146,6 +150,31 @@ function readMarket_() {
   if (n < 60) return [];
   return sh.getRange(2, 1, n, 2).getValues().filter(function (r) { return typeof r[1] === 'number' && r[0] && r[0].getTime; })
     .map(function (r) { return { date: Utilities.formatDate(r[0], 'Asia/Seoul', 'yyyy-MM-dd'), close: r[1] }; });
+}
+
+/* ---------- 자동매매 상태와 시작, 정지 ---------- */
+
+/** iMac이 1분마다 보내는 상태를 두고, 앱에서 누른 마지막 요청을 돌려준다. */
+function beat_(props, status) {
+  var text = JSON.stringify({ at: Date.now(), status: status || {} });
+  if (text.length > 8000) throw new Error('자동매매 상태가 너무 깁니다.');
+  props.setProperty('BOT_STATUS', text);
+  var c = JSON.parse(props.getProperty('BOT_COMMAND') || 'null');
+  return { ok: true, command: c && { id: c.id, act: c.act, age: Math.round((Date.now() - c.at) / 1000) } };
+}
+
+/** 시작과 정지만 받는다. 계좌나 금액은 여기서 바꿀 수 없다. */
+function command_(props, act) {
+  if (act !== 'start' && act !== 'stop') throw new Error('알 수 없는 요청입니다.');
+  props.setProperty('BOT_COMMAND', JSON.stringify({ id: Utilities.getUuid(), act: act, at: Date.now() }));
+}
+
+/** 앱에 보여 줄 것. age는 iMac이 마지막으로 소식을 보낸 뒤 지난 초. */
+function bot_(props) {
+  var s = JSON.parse(props.getProperty('BOT_STATUS') || 'null'), c = JSON.parse(props.getProperty('BOT_COMMAND') || 'null');
+  if (!s) return null;
+  var done = s.status.done || {};
+  return { age: Math.round((Date.now() - s.at) / 1000), status: s.status, waiting: c && c.id !== done.id ? { act: c.act, age: Math.round((Date.now() - c.at) / 1000) } : null };
 }
 
 /* ---------- iMac이 보낸 거래와 잔고 ---------- */
