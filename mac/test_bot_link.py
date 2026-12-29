@@ -135,3 +135,19 @@ def test_quiet_leaves_room_for_the_program():
 def test_follows_the_real_programs_log(bot):
     (bot / "soxx.log").write_text("[2026-12-28 23:50] 기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\nQQQ 600.10달러\nSPY 700.20달러\n정지 상태\n", encoding="utf-8")
     assert b.last_words(bot / "soxx.log") == "기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러, 200일 평균 163.00달러\nQQQ 600.10달러\nSPY 700.20달러"
+
+
+def test_every_bundle_has_its_signal_and_shares(bot):
+    db = sqlite3.connect(bot / "book.db")
+    for k, v in (("weights", {"semi": .3, "nasdaq": .3, "sp": .4}), ("pots", {"semi": 3000, "nasdaq": 3000, "sp": 4000}), ("nasdaq:split", {"units": 1, "last": None, "dir": 1})):
+        db.execute("INSERT INTO meta VALUES(?,?)", (k, json.dumps(v)))
+    db.execute("INSERT INTO orders(day,stage,side,code,qty,status,no,filled,amount) VALUES('20261229','open','buy','QQQM',3,'done',1,3,750)")
+    db.commit()
+    log = "[2026-12-28 23:50] 기준일 2026-12-24 · 신호: 전부 현금\nSOXX 141.76달러\n"
+    (bot / "soxx.log").write_text(log, encoding="utf-8")
+    assert [(g["zone"], g["line"]) for g in b.look(bot, NOW)["bundles"]] == [("", "")] * 3        # 옛 기록뿐이면 확인 전
+    (bot / "soxx.log").write_text(log + "[2026-12-29 22:35] 기준일 2026-12-28 · 신호: 반도체 파는 구간 0/3 보유 (전부 현금), 나스닥 사는 구간 1/3 보유 (QQQM 33%), S&P500 그대로 두는 구간 0/3 보유 (전부 현금)\n"
+                                  "SOXX 141.76달러, 가\nQQQ 600.10달러, 나\nSPY 700.20달러, 다\n", encoding="utf-8")
+    g = b.look(bot, NOW)["bundles"]
+    assert [x["zone"] for x in g] == ["파는", "사는", "그대로 두는"] and [x["line"][:4] for x in g] == ["SOXX", "QQQ ", "SPY "]
+    assert g[1]["codes"] == [["QQQM", 3], ["QLD", 0]] and g[1]["units"] == 1 and [x["pot"] for x in g] == [3000, 3000, 4000]
