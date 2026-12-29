@@ -117,7 +117,7 @@
   const since = () => Math.round((Date.now() - botAt) / 1000);
   const ZONE = { 사는: ['사는 구간', 'up'], '그대로 두는': ['그대로 두는 구간', ''], 파는: ['파는 구간', 'down'] };
   const bundle = (g) => `<li><div class="item"><b>${esc(g.name)}</b><b class="${ZONE[g.zone]?.[1] || 'soft'}">${ZONE[g.zone]?.[0] || '확인 전'}</b>
-    <small class="num">${g.codes.map(([c, q]) => `${esc(c)} ${cnt(q)}주`).join(', ')}</small><small class="num">3조각 중 ${cnt(g.units)}조각</small></div>
+    <small class="num">${g.codes.map(([c, q]) => `${esc(c)} ${cnt(q)}주`).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
     <p class="small" style="margin:4px 0 0">${g.line ? esc(g.line) : '다음 확인이 끝나면 신호와 시세가 나옵니다.'}<br>맡긴 돈 ${usd(g.pot)}</p></li>`;
   function botBox() {
     const b = data.bot; if (!b) return '';           // iMac의 연결 프로그램을 설치하기 전
