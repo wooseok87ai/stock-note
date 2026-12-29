@@ -116,9 +116,22 @@
   let botAt = data?.botAt || Date.now();  // 저장해 둔 상태는 받은 때부터 나이를 센다
   const since = () => Math.round((Date.now() - botAt) / 1000);
   const ZONE = { 사는: ['사는 구간', 'up'], '그대로 두는': ['그대로 두는 구간', ''], 파는: ['파는 구간', 'down'] };
+  const TINT = { 사는: 'up', 파는: 'down' }, W = 34;
+  // 막대 한 쌍: 위는 기준선과 지금 가격의 위치, 아래는 3분할 중 몇 번 샀는지
+  function gauge(g) {
+    const x = Gauge.read(g.line || '');
+    const bought = `<div class="thirds" role="img" aria-label="3분할 중 ${cnt(g.units)}번 매수">${[1, 2, 3].map((i) => `<i class="${i <= g.units ? 'on' : ''}">${i}번</i>`).join('')}</div>`;
+    if (!x) return `<p class="small" style="margin:4px 0 0">${g.line ? esc(g.line) : '다음 확인이 끝나면 신호와 기준선이 나옵니다.'}</p>${bought}`;
+    const d2 = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), at = Gauge.spread(x.marks.map((m) => m.at), W), next = x.next.map((n) => `${Math.abs(n.move * 100).toFixed(1)}% ${n.move > 0 ? '오르면' : '내리면'} ${n.zone} 구간`).join(', ');
+    return `<div class="gauge" role="img" aria-label="${esc(g.signal || '')} 지금 ${d2(x.price)}달러, ${x.marks.map((m) => `${m.name} ${d2(m.value)}달러`).join(', ')}">
+      <div class="now num" style="left:${Gauge.spread([x.at], 50)[0]}%"><b>${esc(g.signal || '')} ${d2(x.price)}달러</b></div>
+      <div class="lane">${x.zones.map((z) => `<i class="${TINT[z.zone] || ''}" style="left:${z.left}%;width:${z.width}%"></i>${z.room > 14 ? `<span class="${TINT[z.zone] || ''}" style="left:${z.text}%;width:${z.room}%">${z.zone === '그대로 두는' ? '그대로' : z.zone}</span>` : ''}`).join('')}${x.marks.map((m) => `<em style="left:${m.at}%"></em>`).join('')}<u style="left:${x.at}%"></u></div>
+      <div class="marks num">${x.marks.map((m, i) => `<small style="left:${at[i]}%;width:${W}%">${m.name}<br>${d2(m.value)}</small>`).join('')}</div></div>
+      <p class="small" style="margin:4px 0 0">${[next && `지금 기준으로 ${next}입니다.`, x.note].filter(Boolean).join(' ')}</p>${bought}`;
+  }
   const bundle = (g) => `<li><div class="item"><b>${esc(g.name)}</b><b class="${ZONE[g.zone]?.[1] || 'soft'}">${ZONE[g.zone]?.[0] || '확인 전'}</b>
     <small class="num">${g.codes.map(([c, q]) => `${esc(c)} ${cnt(q)}주`).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
-    <p class="small" style="margin:4px 0 0">${g.line ? esc(g.line) : '다음 확인이 끝나면 신호와 시세가 나옵니다.'}<br>맡긴 돈 ${usd(g.pot)}</p></li>`;
+    ${gauge(g)}<p class="small" style="margin:4px 0 0">맡긴 돈 ${usd(g.pot)}</p></li>`;
   function botBox() {
     const b = data.bot; if (!b) return '';           // iMac의 연결 프로그램을 설치하기 전
     const s = b.status, age = b.age + since(), lost = age > LOST, w = b.waiting && { ...b.waiting, age: b.waiting.age + since() };
