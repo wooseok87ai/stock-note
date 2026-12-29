@@ -13,7 +13,7 @@ test('반도체는 파는 선과 사는 선 사이의 위치', () => {
 test('나스닥과 S&P500은 두 평균의 순서까지 매매 프로그램과 같게 판단한다', () => {
   const rule = (c, h, a) => (c > h && h > a ? '사는' : c < h && h < a ? '파는' : '그대로 두는');
   for (const h of [90, 100, 110]) for (const a of [90, 100, 110]) for (const c of [80, 95, 105, 120]) assert.equal(order(c, h, a).zone, rule(c, h, a), `${c} ${h} ${a}`);
-  assert.match(order(105, 90, 100).note, /올라와야/); assert.equal(order(120, 110, 100).note, '');
+  assert.deepEqual([order(105, 90, 100), order(105, 110, 100)].map((g) => [g.marks.map((m) => [m.name, m.value]), g.note.slice(0, 7)]), [[[['매도 기준가', 90]], '매수 기준가는'], [[['매수 기준가', 110]], '매도 기준가는']]);
 });
 test('모르는 글이면 그리지 않고, 이름표는 겹치지 않는다', () => {
   assert.equal(read(''), null); assert.equal(read('SOXX 141.76달러'), null);

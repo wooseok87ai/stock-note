@@ -115,19 +115,18 @@
   const LOST = 240;                       // iMac이 이만큼(초) 소식이 없으면 끊긴 것으로 본다
   let botAt = data?.botAt || Date.now();  // 저장해 둔 상태는 받은 때부터 나이를 센다
   const since = () => Math.round((Date.now() - botAt) / 1000);
-  const ZONE = { 사는: ['사는 구간', 'up'], '그대로 두는': ['그대로 두는 구간', ''], 파는: ['파는 구간', 'down'] };
+  const ZONE = { 사는: ['매수 구간', 'up'], '그대로 두는': ['유지 구간', ''], 파는: ['매도 구간', 'down'] };
   const TINT = { 사는: 'up', 파는: 'down' }, W = 34;
-  // 막대 한 쌍: 위는 기준선과 지금 가격의 위치, 아래는 3분할 중 몇 번 샀는지
+  // 매도 기준가와 매수 기준가 사이 어디에 현재가가 있는지 보여 주는 막대
   function gauge(g) {
     const x = Gauge.read(g.line || '');
-    const bought = `<div class="thirds" role="img" aria-label="3분할 중 ${cnt(g.units)}번 매수">${[1, 2, 3].map((i) => `<i class="${i <= g.units ? 'on' : ''}">${i}번</i>`).join('')}</div>`;
-    if (!x) return `<p class="small" style="margin:4px 0 0">${g.line ? esc(g.line) : '다음 확인이 끝나면 신호와 기준선이 나옵니다.'}</p>${bought}`;
-    const d2 = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), at = Gauge.spread(x.marks.map((m) => m.at), W), next = x.next.map((n) => `${Math.abs(n.move * 100).toFixed(1)}% ${n.move > 0 ? '오르면' : '내리면'} ${n.zone} 구간`).join(', ');
-    return `<div class="gauge" role="img" aria-label="${esc(g.signal || '')} 지금 ${d2(x.price)}달러, ${x.marks.map((m) => `${m.name} ${d2(m.value)}달러`).join(', ')}">
-      <div class="now num" style="left:${Gauge.spread([x.at], 50)[0]}%"><b>${esc(g.signal || '')} ${d2(x.price)}달러</b></div>
-      <div class="lane">${x.zones.map((z) => `<i class="${TINT[z.zone] || ''}" style="left:${z.left}%;width:${z.width}%"></i>${z.room > 14 ? `<span class="${TINT[z.zone] || ''}" style="left:${z.text}%;width:${z.room}%">${z.zone === '그대로 두는' ? '그대로' : z.zone}</span>` : ''}`).join('')}${x.marks.map((m) => `<em style="left:${m.at}%"></em>`).join('')}<u style="left:${x.at}%"></u></div>
-      <div class="marks num">${x.marks.map((m, i) => `<small style="left:${at[i]}%;width:${W}%">${m.name}<br>${d2(m.value)}</small>`).join('')}</div></div>
-      <p class="small" style="margin:4px 0 0">${[next && `지금 기준으로 ${next}입니다.`, x.note].filter(Boolean).join(' ')}</p>${bought}`;
+    if (!x) return `<p class="small" style="margin:4px 0 0">${g.line ? esc(g.line) : '평일 밤 10시 35분 확인이 끝나면 현재가와 매수·매도 기준가가 막대로 나옵니다.'}</p>`;
+    const d2 = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), at = Gauge.spread(x.marks.map((m) => m.at), W), next = x.next.map((n) => `${Math.abs(n.move * 100).toFixed(1)}% ${n.move > 0 ? '오르면' : '내리면'} ${ZONE[n.zone][0]}`).join(', ');
+    return `<div class="gauge" role="img" aria-label="${esc(g.signal || '')} 현재가 ${d2(x.price)}달러, ${x.marks.map((m) => `${m.name} ${d2(m.value)}달러`).join(', ')}">
+      <div class="now num" style="left:${Gauge.spread([x.at], 50)[0]}%">${esc(g.signal || '')} 현재가<br><b>${d2(x.price)}</b></div>
+      <div class="lane">${x.zones.map((z) => `<i class="${TINT[z.zone] || ''}" style="left:${z.left}%;width:${z.width}%"></i>${z.room > 14 ? `<span class="${TINT[z.zone] || ''}" style="left:${z.text}%;width:${z.room}%">${ZONE[z.zone][0].slice(0, 2)}</span>` : ''}`).join('')}${x.marks.map((m) => `<em style="left:${m.at}%"></em>`).join('')}<u style="left:${x.at}%"></u></div>
+      <div class="marks num">${x.marks.map((m, i) => `<small style="left:${at[i]}%;width:${W}%">${m.name}<br><b>${d2(m.value)}</b></small>`).join('')}</div></div>
+      <p class="small" style="margin:4px 0 0">${[next && `지금 기준으로 ${next}입니다.`, x.note].filter(Boolean).join(' ')}</p>`;
   }
   const bundle = (g) => `<li><div class="item"><b>${esc(g.name)}</b><b class="${ZONE[g.zone]?.[1] || 'soft'}">${ZONE[g.zone]?.[0] || '확인 전'}</b>
     <small class="num">${g.codes.map(([c, q]) => `${esc(c)} ${cnt(q)}주`).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
@@ -146,7 +145,7 @@
       <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
       ${s.capital ? `<dl class="stats"><div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
       ${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}
-      <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>
+      <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준. 가격은 달러입니다.` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>
       ${s.bundles?.length ? `<h3>신호</h3><ul class="list">${s.bundles.map(bundle).join('')}</ul><h3>주문</h3>` : ''}
       ${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}</details></section>`;
   }
