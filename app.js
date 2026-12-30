@@ -201,7 +201,7 @@
   let built = null, builtFrom = null;
   // 거래와 보유가 그대로면 앞서 계산한 손익을 다시 쓴다
   function ledger() {
-    if (builtFrom?.[0] !== data.trades || builtFrom?.[1] !== data.holdings) { built = L.build(data.trades, data.holdings).rows.reverse(); builtFrom = [data.trades, data.holdings]; }
+    if (builtFrom?.[0] !== data.trades || builtFrom?.[1] !== data.holdings) { built = L.build(data.trades, data.holdings).rows.map((t) => ({ ...t, date: TradeDay.traded(t) })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).reverse(); builtFrom = [data.trades, data.holdings]; }
     return built;
   }
   const mine = (t) => !view.account || t.account === view.account, picked = () => data.accounts.filter((a) => !view.account || a.name === view.account);
@@ -658,7 +658,7 @@
     const f = (k, label, type = 'inputmode="decimal"') => `<label>${label}<input name="${k}" ${type} value="${esc(val(t[k]))}" autocomplete="off" ${auto ? 'readonly' : ''}></label>`;
     open(`<form data-form="trade" data-id="${esc(id)}"><h2>${id ? '거래 기록' : '거래 직접 적기'}</h2>${auto ? '<p class="small">iMac이 증권사에서 읽은 기록이라 메모만 고칠 수 있습니다.</p>' : ''}${paid === null ? '' : `<p class="num">받은 돈 <b>${bucks(paid)}</b>, 그날 환율 ${(+t.price).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</p>`}
       <label>메모 (왜 사고팔았는지)<textarea name="memo" maxlength="300">${esc(t.memo)}</textarea></label>
-      <div class="grid">${f('date', '날짜', 'type="date" required')}<label>구분<select name="type" ${auto ? 'disabled' : ''}>${L.TYPES.map((x) => `<option ${x === t.type ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <div class="grid">${f('date', TradeDay.traded(t) === t.date ? '날짜' : `결제일 (사고판 날 ${dot(TradeDay.traded(t))})`, 'type="date" required')}<label>구분<select name="type" ${auto ? 'disabled' : ''}>${L.TYPES.map((x) => `<option ${x === t.type ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="full">계좌<select name="account" ${auto ? 'disabled' : ''}>${[...new Set([...data.accounts.map((a) => a.name), t.account].filter(Boolean))].map((x) => `<option ${x === t.account ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
       ${f('name', '종목명', '')}${f('code', '종목코드', 'maxlength="6"')}${f('qty', '수량')}${f('price', paid === null ? '단가' : '환율')}${f('fee', '수수료')}${f('tax', '세금')}
       <label class="full">금액 (배당, 입출금일 때. 매매는 비워 두면 수량 × 단가)<input name="amount" inputmode="decimal" value="${val(t.amount)}" ${auto ? 'readonly' : ''}></label></div>
