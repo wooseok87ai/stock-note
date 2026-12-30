@@ -213,6 +213,9 @@
     return [...m].map(([month, list]) => ({ month, list, ...profit(list) }));
   }
   const dividendOf = (t) => L.gross(t) - (+t.tax || 0);
+  // 달러로 받은 배당은 단가 칸에 그날 환율이 들어 있다. 환율이 없으면(다른 통화이거나 옛 기록) null
+  const dollarsOf = (t) => (t.type === '배당' && !t.code && !(+t.qty) && +t.price > 500 && +t.price < 5000 ? dividendOf(t) / t.price : null);
+  const bucks = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // iMac은 해외 종목을 코드 없이 보낸다. 이름만 있는 국내 종목은 다른 기록의 코드로 알아본다
   const listed = () => { const s = new Set(); for (const x of [...data.trades, ...data.holdings]) if (x.code && x.name) s.add(x.name); return (t) => (t.code || s.has(t.name) ? '국내' : '해외'); };
   const isGold = (h) => /금 ?99|금현물/.test(h.name) || (!h.code && /금현물/.test(h.account));
@@ -340,12 +343,21 @@
     const region = listed(), every = rowsAll().filter((t) => t.type === '배당'), l = inYear(every), total = add(l, dividendOf), ms = periods(l).map((x) => { const kr = add(x.list.filter((t) => region(t) === '국내'), dividendOf); return { month: x.month, kr, us: x.dividend - kr }; }), kr = add(ms, (x) => x.kr);
     // 올해는 작년의 같은 날까지와 견준다
     const now = today(), past = view.year && add(every.filter((t) => t.date.startsWith(String(view.year - 1)) && (view.year !== now.slice(0, 4) || t.date.slice(5) <= now.slice(5))), dividendOf), best = ms.reduce((a, b) => (b.kr + b.us > a.kr + a.us ? b : a), ms[0]), div = (n) => (total ? `${(n / total * 100).toFixed(0)}%` : ''), n = view.limit > 60 ? l.length : 10;
-    return `<div class="bar">${yearPick()}<button data-do="editTrade" data-id="" data-kind="배당">배당금 적기</button></div>
-      <dl class="figs">${fig('받은 배당금 (세금 뺀 값)', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('국내 상장', won(kr), div(kr))}${fig('해외 상장', won(total - kr), div(total - kr))}</dl>
-      ${total ? `<div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">국내 상장</span><span style="--c:var(--s2)">해외 상장</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>국내 상장 ${won(x.kr)}<br>해외 상장 ${won(x.us)}`))}</section>
-      <section><h2>종목별</h2>${shares(group(l, (t) => t.name || t.code, dividendOf), total)}</section></div>
-      <section><h2>받은 기록</h2>${pc.matches ? table(['날짜', '종목', '계좌', '상장', '#세금 전', '#세금', '#받은 금액'], l.slice(0, n).map((t) => [[dot(t.date), rowName(t), esc(t.account), region(t), won(L.gross(t)), won(+t.tax || 0), `<b>${won(dividendOf(t))}</b>`], rowGo(t)])) : tradeList(l.slice(0, n))}${l.length > n ? `<button data-do="more">${l.length}건 모두 보기</button>` : ''}</section>
-      <p class="small">한국에 상장된 미국 ETF의 분배금은 국내 상장에 들어갑니다.</p>` : '<section><p>이 기간에 받은 배당금이 없습니다.</p></section>'}`;
+    const side = (us) => {
+      const mine = l.filter((t) => (region(t) === '해외') === us), sum = add(mine, dividendOf), paid = add(mine, dollarsOf), blank = us ? mine.filter((t) => dollarsOf(t) === null).length : 0, key = (t) => t.name || t.code;
+      const both = (won_, usd_) => (us && usd_ ? [bucks(usd_), won(won_)] : [won(won_), '']), top = both(sum, paid);
+      const list = group(mine, key, dividendOf).map(([name, v]) => {
+        const got = mine.filter((t) => key(t) === name), m = both(v, add(got, dollarsOf));
+        return `<li><div class="item"><b>${esc(name)}</b><b class="num">${m[0]}</b><small class="num">${got[0].code ? `${esc(got[0].code)}, ` : ''}최근 ${dot(got[0].date)}, ${got.length}번</small><small class="num">${m[1]}</small></div></li>`;
+      }).join('');
+      return `<section><div class="head"><h2>${us ? '달러' : '원화'} 배당금</h2><button data-do="editTrade" data-id="" data-kind="${us ? '달러 배당' : '배당'}">적기</button></div><p class="sum num">${top[0]}</p><p class="soft num">${us ? top[1] || (sum ? '받은 달러 금액은 아직 없습니다' : '') : ''}</p>
+        ${list ? `<ul class="list divs">${list}</ul>` : '<p class="soft">이 기간에 받은 배당금이 없습니다.</p>'}${blank && paid ? `<p class="small">${blank}건은 달러 금액이 없어 원화 합계에만 더했습니다.</p>` : ''}</section>`;
+    };
+    return `<div class="bar">${yearPick()}</div><div class="two money">${side(false)}${side(true)}</div>
+      ${total ? `<section><h2>받은 기록</h2>${pc.matches ? table(['날짜', '종목', '계좌', '구분', '#세금 전', '#세금', '#받은 금액', '#받은 달러'], l.slice(0, n).map((t) => { const d = dollarsOf(t); return [[dot(t.date), rowName(t), esc(t.account), region(t) === '해외' ? '달러' : '원화', won(L.gross(t)), won(+t.tax || 0), `<b>${won(dividendOf(t))}</b>`, d === null ? '' : bucks(d)], rowGo(t)]; })) : tradeList(l.slice(0, n))}${l.length > n ? `<button data-do="more">${l.length}건 모두 보기</button>` : ''}</section>
+      <div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">원화</span><span style="--c:var(--s2)">달러</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>원화 ${won(x.kr)}<br>달러 ${won(x.us)}`))}</section>
+      <section><h2>모두 더하면</h2><dl class="figs plain">${fig('원화로 합친 금액', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('원화 배당금', won(kr), div(kr))}${fig('달러 배당금', won(total - kr), div(total - kr))}</dl></section></div>
+      <p class="small">모두 세금을 뺀 값이고, 달러는 받은 날 환율로 바꿨습니다. 한국에 상장된 미국 ETF의 분배금은 원화로 받으므로 원화에 들어갑니다.</p>` : ''}`;
   }
 
   /* ---------- 월간 손익 ---------- */
@@ -414,13 +426,13 @@
 
   /* ---------- 설정: 엑셀로 내보내기 ---------- */
   function sheets() {
-    const region = listed(), all = ledger(), pick = (r) => all.filter((t) => t.type === '배당' && region(t) === r).map((t) => ({ 날짜: t.date, 계좌: t.account, 종목: t.name || t.code, '세금 전': L.gross(t), 세금: +t.tax || 0, '받은 금액': dividendOf(t) }));
+    const region = listed(), all = ledger(), pick = (r) => all.filter((t) => t.type === '배당' && region(t) === r).map((t) => ({ 날짜: t.date, 계좌: t.account, 종목: t.name || t.code, '세금 전': L.gross(t), 세금: +t.tax || 0, '받은 금액': dividendOf(t), ...(r === '해외' ? { '받은 달러': dollarsOf(t) === null ? '' : +dollarsOf(t).toFixed(2), 환율: dollarsOf(t) === null ? '' : t.price } : {}) }));
     const months = new Map(); for (const t of all) { const k = t.date.slice(0, 7); if (!months.has(k)) months.set(k, []); months.get(k).push(t); }
     const keep = view.account; view.account = ''; const worth = Assets.monthly(assetPoints()); view.account = keep;
     return { '배당금(국내 상장)': pick('국내'), '배당금(해외 상장)': pick('해외'), 월간손익: [...months].map(([k, l]) => { const p = profit(l); return { 달: k, '판 손익': Math.round(p.pnl), 배당금: Math.round(p.dividend), 이자: Math.round(p.interest), 합계: Math.round(p.total) }; }),
       자산기록: worth.reverse().map((x) => ({ 달: x.month, 기준일: x.date, 순자산: x.value, '넣은 돈': x.put ?? '', '투자 손익': x.gain ?? '' })),
       보유종목: data.holdings.filter((h) => h.qty).map(L.valueOf).map((h) => ({ 계좌: h.account, 종목코드: h.code, 종목: h.name, 수량: h.qty, '평균 단가': h.avg, 현재가: h.use ?? '', 평가금액: h.value === null ? '' : Math.round(h.value), 손익: h.gain === null ? '' : Math.round(h.gain), '목표 비중(%)': h.target ?? '' })),
-      거래기록: all.map((t) => ({ 날짜: t.date, 계좌: t.account, 구분: t.type, 종목코드: t.code, 종목: t.name, 수량: t.qty || '', 단가: t.price || '', 금액: L.gross(t), 수수료: +t.fee || 0, 세금: +t.tax || 0, 손익: Number.isFinite(t.pnl) ? Math.round(t.pnl) : '', 메모: t.memo })) };
+      거래기록: all.map((t) => ({ 날짜: t.date, 계좌: t.account, 구분: t.type, 종목코드: t.code, 종목: t.name, 수량: t.qty || '', 단가: t.type === '배당' ? '' : t.price || '', 금액: L.gross(t), 수수료: +t.fee || 0, 세금: +t.tax || 0, 손익: Number.isFinite(t.pnl) ? Math.round(t.pnl) : '', 메모: t.memo })) };
   }
   function setting() {
     if (!window.XLSX) script('vendor/xlsx.full.min.js').catch(() => {});      // 누르자마자 저장할 수 있게 미리 받는다
@@ -547,15 +559,23 @@
   }
 
   function editTrade(id, kind) {
-    const t = data.trades.find((x) => x.id === id) || { date: today(), type: kind || '매수', account: view.account || data.accounts[0]?.name || '' }, auto = t.source === '자동';
+    const t = data.trades.find((x) => x.id === id) || { date: today(), type: kind === '달러 배당' ? '배당' : kind || '매수', account: view.account || data.accounts[0]?.name || '' }, auto = t.source === '자동', paid = dollarsOf(t);
+    if (kind === '달러 배당' || (paid !== null && !auto)) return editDollar(id, t, paid);
     const f = (k, label, type = 'inputmode="decimal"') => `<label>${label}<input name="${k}" ${type} value="${esc(val(t[k]))}" autocomplete="off" ${auto ? 'readonly' : ''}></label>`;
-    open(`<form data-form="trade" data-id="${esc(id)}"><h2>${id ? '거래 기록' : '거래 직접 적기'}</h2>${auto ? '<p class="small">iMac이 증권사에서 읽은 기록이라 메모만 고칠 수 있습니다.</p>' : ''}
+    open(`<form data-form="trade" data-id="${esc(id)}"><h2>${id ? '거래 기록' : '거래 직접 적기'}</h2>${auto ? '<p class="small">iMac이 증권사에서 읽은 기록이라 메모만 고칠 수 있습니다.</p>' : ''}${paid === null ? '' : `<p class="num">받은 돈 <b>${bucks(paid)}</b>, 그날 환율 ${(+t.price).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</p>`}
       <label>메모 (왜 사고팔았는지)<textarea name="memo" maxlength="300">${esc(t.memo)}</textarea></label>
       <div class="grid">${f('date', '날짜', 'type="date" required')}<label>구분<select name="type" ${auto ? 'disabled' : ''}>${L.TYPES.map((x) => `<option ${x === t.type ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="full">계좌<select name="account" ${auto ? 'disabled' : ''}>${[...new Set([...data.accounts.map((a) => a.name), t.account].filter(Boolean))].map((x) => `<option ${x === t.account ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-      ${f('name', '종목명', '')}${f('code', '종목코드', 'maxlength="6"')}${f('qty', '수량')}${f('price', '단가')}${f('fee', '수수료')}${f('tax', '세금')}
+      ${f('name', '종목명', '')}${f('code', '종목코드', 'maxlength="6"')}${f('qty', '수량')}${f('price', paid === null ? '단가' : '환율')}${f('fee', '수수료')}${f('tax', '세금')}
       <label class="full">금액 (배당, 입출금일 때. 매매는 비워 두면 수량 × 단가)<input name="amount" inputmode="decimal" value="${val(t.amount)}" ${auto ? 'readonly' : ''}></label></div>
       ${foot('저장', id && !auto ? '<button type="button" class="bad text" data-do="dropTrade">지우기</button>' : '')}</form>`);
+  }
+  function editDollar(id, t, paid) {
+    const near = ledger().find((x) => dollarsOf(x) !== null)?.price || data.holdings.find((h) => coin(h) === '달러')?.manual || '';
+    open(`<form data-form="trade" data-id="${esc(id)}"><h2>달러 배당금 적기</h2><input type="hidden" name="type" value="배당">
+      <div class="grid"><label>날짜<input name="date" type="date" required value="${esc(t.date)}"></label><label>계좌<select name="account">${[...new Set([...data.accounts.map((a) => a.name), t.account].filter(Boolean))].map((x) => `<option ${x === t.account ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+      <label class="full">종목명<input name="name" required autocomplete="off" value="${esc(t.name)}"></label><label>받은 달러 (세금 뺀 값)<input name="usd" inputmode="decimal" required value="${paid === null ? '' : +paid.toFixed(2)}"></label><label>그날 환율(원)<input name="price" inputmode="decimal" required value="${paid === null ? near : t.price}"></label>
+      <label class="full">메모<textarea name="memo" maxlength="300">${esc(t.memo)}</textarea></label></div>${foot('저장', id ? '<button type="button" class="bad text" data-do="dropTrade">지우기</button>' : '')}</form>`);
   }
   async function saveTrade(form) {
     const f = new FormData(form), id = form.dataset.id, old = data.trades.find((t) => t.id === id), memo = f.get('memo').trim();
@@ -563,6 +583,10 @@
     if (old?.source === '자동') t = { ...old, memo };
     else {
       t = { id: id || crypto.randomUUID(), date: f.get('date'), account: f.get('account') || '', type: f.get('type'), code: I.code(f.get('code')), name: f.get('name').trim(), qty: read(f, 'qty') || 0, price: read(f, 'price') || 0, amount: read(f, 'amount') || 0, fee: read(f, 'fee') || 0, tax: read(f, 'tax') || 0, memo, source: old?.source || '직접' };
+      if (f.has('usd')) {
+        if (!(t.price > 500 && t.price < 5000)) throw new Error('환율은 1달러가 몇 원인지 적어 주세요. 예: 1,450');
+        t.amount = Math.round((read(f, 'usd') || 0) * t.price * 100) / 100;
+      }
       const stock = ['매수', '매도', '입고', '출고'].includes(t.type);
       if (!t.account) throw new Error('먼저 계좌를 만들어 주세요.');
       if (stock && (!(t.name || t.code) || !(t.qty > 0))) throw new Error('종목과 수량을 적어 주세요.');

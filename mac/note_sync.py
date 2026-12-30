@@ -37,7 +37,7 @@ ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS}
 NATIONS = {"200": ("미국", "USD"), "070": ("일본", "JPY"), "120": ("홍콩", "HKD"), "160": ("상해", "CNY"), "170": ("심천", "CNY")}
 CURRENCIES = {"USD": "달러", "JPY": "엔", "HKD": "홍콩달러", "CNY": "위안", "EUR": "유로", "GBP": "파운드"}
 FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
-READ_VERSION = 5           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
+READ_VERSION = 6           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
 DEBT = "신용으로 빌린 돈"    # 앱(app.js)은 수량이 음수인 줄을 빚으로 본다
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
@@ -252,6 +252,8 @@ def to_won(trades: list[dict], home: Path) -> list[dict]:
             t |= {k: round(t[k] * (1 if k in already else rate), 2) for k in ("price", "amount", "fee", "tax")}
         if t["type"] == "배당" and 0.165 < t["tax"] / (abs(t["amount"]) or 1) < 0.2:
             t["amount"] = tidy(round(t["amount"] + t["tax"], 2))      # 세율 15~15.4%가 17.6~18.2%로 보이면 이미 세금을 뺀 금액이다
+        if cur == "USD" and t["type"] == "배당" and not t["qty"]:
+            t["price"] = rate                    # 앱이 받은 달러를 되돌려 셀 수 있게, 안 쓰는 단가 칸에 그날 환율을 적는다
         out.append(t)
     return out
 

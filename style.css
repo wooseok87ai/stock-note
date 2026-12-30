@@ -110,3 +110,6 @@ dialog{width:min(720px,100%)}
 @media(min-width:1500px){.two.lead{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.two.late{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.two.late>section:first-child:not(:last-child){border:0}}
 @media(min-width:2100px){.cols{grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}.cols>section{border:0}}
 .wide :is(th,td):first-child{padding-left:0}main>.two:last-child{border-bottom:0}
+.money .sum{font-size:clamp(26px,2.4vw,36px);font-weight:700;letter-spacing:-.02em;line-height:1.2;margin:2px 0 0}.money .sum+p{margin:2px 0 0;min-height:1.5em}.money>section>.head h2{color:var(--soft);font-size:17px}
+.divs{margin-top:14px!important}
+.figs.plain{grid-template-columns:1fr 1fr;border:0;padding:0}

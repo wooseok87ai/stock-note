@@ -8,7 +8,7 @@ window.SAMPLE = (() => {
   const h = (account, code, name, qty, avg, target, price, change, manual = null) => ({ account, code, name, qty, avg, target, manual, price, change });
   // 달마다의 배당과 날마다의 순자산 기록
   const more = [], history = [], months = []; for (let i = 10; i < 24; i++) months.push(`${2025 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`);
-  months.forEach((k, i) => { more.push(t(100 + i, `${k}-17`, '배당', '446720', 'SOL 미국배당다우존스', 0, 0, { account: '연금저축', amount: 6200 + i * 240, fee: 0 }), t(200 + i, `${k}-27`, '입금', '', '', 0, 0, { account: '연금저축', amount: 500000, fee: 0, source: '직접' })); if (i % 3 === 1) more.push(t(300 + i, `${k}-22`, '배당', '', 'VANGUARD S&P 500 ETF', 0, 0, { amount: 9800 + i * 300, fee: 0, tax: 1470 })); });
+  months.forEach((k, i) => { more.push(t(100 + i, `${k}-17`, '배당', '446720', 'SOL 미국배당다우존스', 0, 0, { account: '연금저축', amount: 6200 + i * 240, fee: 0 }), t(200 + i, `${k}-27`, '입금', '', '', 0, 0, { account: '연금저축', amount: 500000, fee: 0, source: '직접' })); if (i % 3 === 1) more.push(t(300 + i, `${k}-22`, '배당', '', 'VANGUARD S&P 500 ETF', 0, 1440, { amount: 9800 + i * 300, fee: 0, tax: 1470 })); });
   const base = Date.parse(new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)); let a = 1891400, b = 11822700;
   for (let i = 0; i < 400; i++) {                       // 오늘 금액에서 하루씩 거슬러 간다
     const day = new Date(base - i * 864e5).toISOString().slice(0, 10);

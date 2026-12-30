@@ -253,6 +253,7 @@ def test_tax_already_in_won(monkeypatch, tmp_path):
             make("외화증권매도", **{**usd, "trd_qty": 1}) | {"trd_orn_fee": 0.09}]
     out = n.to_won(n.settle_moves(n.parse_trades(rows)[0]), tmp_path)
     assert [(t["amount"], t["fee"], t["tax"]) for t in out] == [(2600, 0, 390), (2600, 0, 390), (2600, 0, 390), (130000, 117, 5), (130000, 117, 0)]
+    assert [t["price"] for t in out[:3]] == [1300] * 3 and round((out[1]["amount"] - out[1]["tax"]) / out[1]["price"], 2) == 1.7      # 받은 달러
 
 
 def test_add_reads_unlisted_account(monkeypatch, tmp_path, capsys):
