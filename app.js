@@ -353,10 +353,10 @@
       return `<section><div class="head"><h2>${us ? '달러' : '원화'} 배당금</h2><button data-do="editTrade" data-id="" data-kind="${us ? '달러 배당' : '배당'}">적기</button></div><p class="sum num">${top[0]}</p><p class="soft num">${us ? top[1] || (sum ? '받은 달러 금액은 아직 없습니다' : '') : ''}</p>
         ${list ? `<ul class="list divs">${list}</ul>` : '<p class="soft">이 기간에 받은 배당금이 없습니다.</p>'}${blank && paid ? `<p class="small">${blank}건은 달러 금액이 없어 원화 합계에만 더했습니다.</p>` : ''}</section>`;
     };
-    return `<div class="bar">${yearPick()}</div><div class="two money">${side(false)}${side(true)}</div>
+    const sums = total ? `<div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">원화</span><span style="--c:var(--s2)">달러</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>원화 ${won(x.kr)}<br>달러 ${won(x.us)}`))}</section>
+      <section><h2>모두 더하면</h2><dl class="figs plain">${fig('원화로 합친 금액', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('원화 배당금', won(kr), div(kr))}${fig('달러 배당금', won(total - kr), div(total - kr))}</dl></section></div>` : '';
+    return `<div class="bar">${yearPick()}</div>${sums}<div class="two money">${side(false)}${side(true)}</div>
       ${total ? `<section><h2>받은 기록</h2>${pc.matches ? table(['날짜', '종목', '계좌', '구분', '#세금 전', '#세금', '#받은 금액', '#받은 달러'], l.slice(0, n).map((t) => { const d = dollarsOf(t); return [[dot(t.date), rowName(t), esc(t.account), region(t) === '해외' ? '달러' : '원화', ...(region(t) === '해외' && !+t.tax ? ['-', ['기록 없음', 'soft']] : [won(L.gross(t)), won(+t.tax || 0)]), `<b>${won(dividendOf(t))}</b>`, d === null ? '' : bucks(d)], rowGo(t)]; })) : tradeList(l.slice(0, n))}${l.length > n ? `<button data-do="more">${l.length}건 모두 보기</button>` : ''}${l.some((t) => region(t) === '해외' && !+t.tax) ? '<p class="small" style="margin-top:12px">달러 배당은 대부분 미국에서 세금 15%를 떼고 들어온 금액입니다. 증권사가 뗀 세금을 따로 적어 주지 않아 "기록 없음"으로 나옵니다. 미국 채권 ETF처럼 떼지 않고 들어오는 것도 있습니다.</p>' : ''}</section>
-      <div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">원화</span><span style="--c:var(--s2)">달러</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>원화 ${won(x.kr)}<br>달러 ${won(x.us)}`))}</section>
-      <section><h2>모두 더하면</h2><dl class="figs plain">${fig('원화로 합친 금액', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('원화 배당금', won(kr), div(kr))}${fig('달러 배당금', won(total - kr), div(total - kr))}</dl></section></div>
       <p class="small">모두 세금을 뺀 값이고, 달러는 받은 날 환율로 바꿨습니다. 한국에 상장된 미국 ETF의 분배금은 원화로 받으므로 원화에 들어갑니다.</p>` : ''}`;
   }
 
@@ -456,7 +456,7 @@
   function pension() {
     const saving = (a) => targets(a.name) || habit(a).type !== '일반' || /연금|IRP|퇴직/i.test(a.name), list = picked().filter(saving), rest = picked().filter((a) => !saving(a));
     const ask = (a, main) => `<button class="${main ? 'main' : ''}" data-do="editAccount" data-name="${esc(a.name)}">${main ? '' : esc(a.name) + ' '}목표 비중 정하기</button>`;
-    return `${list.length ? '<p class="soft intro">넣은 금액을 적으면 목표 비중에 맞춰 몇 주씩 살지 계산합니다. 막대의 세로줄이 목표입니다.</p>' : ''}${list.map((a) => {
+    return `<div class="bar"><p class="soft intro">넣은 금액을 적으면 목표 비중에 맞춰 몇 주씩 살지 계산합니다. 막대의 세로줄이 목표입니다.</p><button data-do="editAccount" data-name="" data-kind="연금저축">계좌 추가</button></div>${list.map((a) => {
       const set = targets(a.name), { x, band, r } = plan(a), b = set && buying(a), o = r.orders, items = itemsOf(a, x), sum = x.cash + add(items, (i) => i.price * i.qty), part = (i) => (sum > 0 ? i.price * i.qty / sum * 100 : 0);
       const fix = `<div class="orders">${o.length ? `<p class="small">주문 뒤 현금 약 ${won(r.cashAfter)}.${o[0].side === '매도' && o.at(-1).side === '매수' ? ' 매도가 체결된 다음에 매수하세요.' : ''}</p><ol>${o.map((i) => `<li><span class="tag ${i.side === '매도' ? 's' : 'b'}">${i.side}</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">약 ${won(i.amount)}</small></li>`).join('')}</ol>
         <div class="row"><button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="1">주문한 대로 적기</button>`}</div>` : ''}</div>`;
@@ -491,9 +491,9 @@
     <label>종목코드 (6자리)<input name="code" value="${esc(h.code)}" autocomplete="off" maxlength="6"></label><label>목표 비중(%)<input name="target" inputmode="decimal" value="${val(h.target)}"></label>
     <label>수량<input name="qty" inputmode="decimal" value="${val(h.qty)}"></label><label>평균 단가<input name="avg" inputmode="decimal" value="${val(h.avg)}"></label>
     <label class="full check irp"><input type="checkbox" data-safe ${safe ? 'checked' : ''}>IRP 안전자산 (예금, 머니마켓, 채권형, 채권혼합, 적격 TDF)</label><label class="full">직접 입력가 (구글에 시세가 없는 펀드 등만)<input name="manual" inputmode="decimal" value="${val(h.manual)}"></label></div><button type="button" class="text bad" data-do="dropRow">이 종목 빼기</button></div>`;
-  function editAccount(name) {
-    const a = data.accounts.find((x) => x.name === name) || { name: '', cash: 0, band: 5 }, held = data.holdings.filter((h) => h.account === name && name && !(h.qty < 0)), m = habit(a);
-    open(`<form data-form="account" data-name="${esc(name)}" data-kind="${m.type}"><h2>${name ? esc(name) : '새 계좌'}</h2>${a.autoAt ? `<p class="small">수량과 현금은 iMac이 매일 증권사 잔고로 바꿉니다 (마지막 ${esc(a.autoAt)}). 여기서는 목표 비중만 정하면 됩니다.</p>` : ''}
+  function editAccount(name, kind) {
+    const a = data.accounts.find((x) => x.name === name) || { name: '', cash: 0, band: 5, kind }, held = data.holdings.filter((h) => h.account === name && name && !(h.qty < 0)), m = habit(a);
+    open(`<form data-form="account" data-name="${esc(name)}" data-kind="${m.type}"><h2>${name ? esc(name) : kind ? '연금 계좌 추가' : '새 계좌'}</h2>${a.autoAt ? `<p class="small">수량과 현금은 iMac이 매일 증권사 잔고로 바꿉니다 (마지막 ${esc(a.autoAt)}). 여기서는 목표 비중만 정하면 됩니다.</p>` : ''}
       <div class="grid"><label class="full">계좌 이름 (계좌번호는 쓰지 마세요)<input name="account" value="${esc(a.name)}" required maxlength="20" ${a.autoAt ? 'readonly' : ''}></label><label>현금(원)<input name="cash" inputmode="numeric" value="${val(a.cash)}"></label><label>허용 폭(%p)<input name="band" inputmode="decimal" value="${val(a.band)}"></label>
       <label class="full">계좌 종류<select name="type" data-type>${KINDS.map((k) => `<option ${k === m.type ? 'selected' : ''}>${k}</option>`).join('')}</select></label></div>
       <h3>가진 종목</h3><div id="rows">${held.map((h) => row(h, m.type === 'IRP' ? m.safe.includes(h.code || h.name) : undefined)).join('')}</div><div class="row"><button type="button" data-do="addRow">종목 더하기</button><button type="button" data-do="four">ETF 4개 넣기 (25%씩, IRP는 위험 70%)</button>${name && data.trades.some((t) => t.account === name) && !a.autoAt ? '<button type="button" data-do="fromTrades">거래 기록으로 수량 채우기</button>' : ''}</div>
@@ -523,6 +523,7 @@
     if (old && old !== name && data.trades.some((t) => t.account === old)) tables.trades = data.trades.map((t) => (t.account === old ? { ...t, account: name } : t));
     if (data.holdings.length > 1 && !tables.holdings.length) throw new Error('모든 종목을 한꺼번에 뺄 수는 없습니다. 구글 시트의 "보유" 탭에서 지워 주세요.');
     await save(tables);
+    if (!old) view.account = '';      // 다른 계좌만 보고 있었어도 새 계좌가 보이게 한다
   }
 
   /* ---------- 손으로 관리하는 계좌의 입금과 매매 ---------- */
@@ -641,7 +642,7 @@
     close: () => dialog.close(), import: importStart, addRow: () => $('#rows').insertAdjacentHTML('beforeend', row()),
     sample: () => { sample = true; data = structuredClone(window.SAMPLE); location.hash = 'dash'; render(); },
     disconnect: () => { store(CONF, null); store(DATA, null); conf = data = null; sample = false; view.account = ''; if (dialog.open) dialog.close(); notice(''); render(); },
-    editAccount: (el) => editAccount(el.dataset.name), editTrade: (el) => editTrade(el.dataset.id, el.dataset.kind), editMoves: (el) => editMoves(el.dataset.name, el.dataset.fill),
+    editAccount: (el) => editAccount(el.dataset.name, el.dataset.kind), editTrade: (el) => editTrade(el.dataset.id, el.dataset.kind), editMoves: (el) => editMoves(el.dataset.name, el.dataset.fill),
     botAsk: (el) => botAsk(el.dataset.act),
     closeCalc: (el) => { delete view.calc[el.dataset.name]; render(); },
     dropRow: (el) => el.closest('[data-row]').remove(),
