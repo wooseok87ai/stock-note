@@ -303,3 +303,9 @@ def test_dollar_named_stock_and_no_dollar_row(monkeypatch):
     assert held == [("애플", 2, 600)] and cash == 135000
     # 100주를 가진 주식은 외화예수금이 우연히 100달러여도 주식이다
     assert n.split_money([{"iem_nm": "애플", "itg_bnc_qty": 100, "eal_amt": 25000, "cur_cd": "USD"}], 133000)[0] == []
+
+
+def test_delisted_stock_counts_as_zero_only_when_broker_says_so():
+    held = [{"name": "ABC HOLDINGS CORP", "qty": 10, "avg": 5, "manual": 0}, {"name": "ABC Holdings Corp", "qty": 1, "avg": 5, "manual": 7}, {"name": "XYZ", "qty": 1, "avg": 5, "manual": 0}]
+    assert n.delisted(held, ["Abc Holdings"]) == 1 and n.delisted(held, []) == 0
+    assert held[0]["manual"] > 0 and round(held[0]["manual"] * 10) == 0 and held[1]["manual"] == 7 and held[2]["manual"] == 0

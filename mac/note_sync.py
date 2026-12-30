@@ -450,6 +450,14 @@ def fetch_assets(act_no: str, overseas: bool = False, info: dict | None = None) 
     return held, tidy(cash), note
 
 
+def delisted(held: list[dict], names: list[str]) -> int:
+    """상장폐지라고 note.json의 "delisted"에 적은 종목이고 증권사 평가금액도 0이면 거의 0원인 값을 넣는다. 시트는 0을 "가격 모름"으로 보고 그 계좌의 순자산을 적지 않기 때문이다."""
+    found = [h for h in held if h["qty"] > 0 and not h["manual"] > 0 and any(n and n.upper() in h["name"].upper() for n in names)]
+    for h in found:
+        h["manual"] = 0.000001
+    return len(found)
+
+
 def net_gap(held: list[dict], cash: float, net: float, fx: float = 0) -> str:
     """앱이 보여 줄 순자산이 증권사의 순자산과 맞는지. 금액은 적지 않는다. 차이가 외화예수금만큼이면 그렇다고 알린다."""
     mine = cash + sum(h["qty"] * h["manual"] for h in held)
@@ -526,7 +534,7 @@ def cmd_setup(args) -> int:
     url = input(f"웹 앱 URL (…/exec로 끝남){keep}: ").strip() or old.get("url", "")
     if not re.fullmatch(r"https://script\.google\.com/[\w./-]+/exec", url):
         raise SyncError("https://script.google.com/ 으로 시작하고 /exec로 끝나는 주소를 넣어 주세요.")
-    conf = {"url": url, "key": getpass.getpass(f"iMac용 접속 키 (입력해도 화면에 안 보임){keep}: ").strip() or old.get("key", ""), "accounts": []}
+    conf = {"url": url, "key": getpass.getpass(f"iMac용 접속 키 (입력해도 화면에 안 보임){keep}: ").strip() or old.get("key", ""), "accounts": [], **({"delisted": old["delisted"]} if old.get("delisted") else {})}
     send(conf, {"action": "ping"})
     print("구글 시트에 연결했습니다.\n")
     accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or []) if str(a.get("acct_type")).strip() in ("01", "02")]
@@ -729,6 +737,8 @@ def cmd_run(args) -> int:
             item["holdings"], item["cash"], note = fetch_assets(a["no"], bool(a.get("overseas")), info)
             if note:
                 notes.append(note)
+            if gone := delisted(item["holdings"], conf.get("delisted", [])):
+                print(f"{a['name']}: 상장폐지로 0원 처리한 종목 {gone}개")
             print(f"{a['name']}: 가진 종목 {sum(h['qty'] > 0 for h in item['holdings'])}개" + (", 빌린 돈 있음" if any(h["qty"] < 0 for h in item["holdings"]) else "")
                   + (f", 순자산은 {net_gap(item['holdings'], item['cash'], info['net'], info['fx'])}" if info.get("net") else ""))
         except (NhplugError, SyncError) as e:

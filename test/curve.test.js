@@ -16,3 +16,19 @@ test('점이 하나거나 같은 날이 겹쳐도 숫자가 깨지지 않는다'
   assert.equal(Curve.path([]), ''); assert.equal(Curve.path([[5, 1]]), 'M5 1');
   assert.doesNotMatch(Curve.path([[5, 1], [5, 3], [9, 2]]), /NaN|Infinity/);
 });
+
+const days = (from, n, f) => Array.from({ length: n }, (_, i) => ({ date: new Date(Date.parse(from) + i * 864e5).toISOString().slice(0, 10), value: f(i) }));
+test('한 해는 월말 값만 남기고, 처음과 지금 값은 그대로 둔다', () => {
+  const list = days('2025-12-30', 366, (i) => i), { unit, list: out } = Curve.thin(list, false);
+  assert.equal(unit, '달마다'); assert.deepEqual(out[0], { date: '2025-12-30', value: 0, diff: 0 });
+  assert.deepEqual(out.slice(1, 4).map((x) => x.date), ['2025-12-31', '2026-01-31', '2026-02-28']);
+  assert.equal(out.at(-1).date, '2026-12-30'); assert.equal(out.at(-1).value, 365);
+  for (const x of out) assert.equal(x.value, list.find((y) => y.date === x.date).value);
+  assert.equal(out.reduce((s, x) => s + x.diff, 0), 365);
+});
+test('판 것이 없는 달은 누적 손익이 이어지고, 순자산은 없는 기록을 지어내지 않는다', () => {
+  const list = [{ date: '2026-01-10', value: 5 }, { date: '2026-03-20', value: 9 }, { date: '2026-12-30', value: 9 }];
+  const carried = Curve.thin(list, true).list; assert.equal(carried.find((x) => x.date === '2026-02-28').value, 5); assert.equal(carried.find((x) => x.date === '2026-03-31').value, 9);
+  assert.deepEqual(Curve.thin(list, false).list.map((x) => x.date), ['2026-01-10', '2026-03-20', '2026-12-30']);
+});
+test('짧은 기록은 줄이지 않는다', () => { const x = Curve.thin(days('2026-12-01', 20, (i) => i), false); assert.equal(x.unit, ''); assert.equal(x.list.length, 20); assert.deepEqual(Curve.thin([], true).list, []); });
