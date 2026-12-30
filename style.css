@@ -115,3 +115,4 @@ dialog{width:min(720px,100%)}
 .figs.plain{grid-template-columns:1fr 1fr;border:0;padding:0}
 .bar>.intro{flex:1 1 240px}
 .earned{margin:-6px 0 14px}.earned b{font-weight:700}main .earned button.text{min-height:28px;font-size:14px}
+main table.pc button.add{color:var(--teal);font-weight:600}
