@@ -113,7 +113,7 @@
     $('#side').hidden = $('#tabs').hidden = $('#refresh').hidden = !data;
     $('#who').hidden = !data || tab === 'setting' || tab === 'auto' || !names.length;
     $('#account').innerHTML = `<option value="">모든 계좌</option>${names.map((n) => `<option value="${esc(n)}" ${n === view.account ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
-    $('#title').textContent = data ? pages[tab][0] : '투자관리';
+    $('#title').textContent = data ? pages[tab][0] : '폴리오';
     $('#when').textContent = data ? (sample ? data.at : data.at.slice(5, 16).replace('-', '/') + ' 기준') : '';
     $$('[data-page]').forEach((x) => (x.dataset.page === tab || (x.dataset.page === 'more' && !MAIN.includes(tab)) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
     $('#app').innerHTML = data ? (sample ? '<div class="warnbox">예시 자료를 보고 있습니다. <button class="text" data-do="disconnect">구글 시트 연결하기</button></div>' : '') + pages[tab][1]() : welcome();
@@ -545,7 +545,7 @@
       if (!window.XLSX) await script('vendor/xlsx.full.min.js');
       const X = window.XLSX, book = X.utils.book_new();
       for (const [k, v] of Object.entries(sheets())) { const ws = X.utils.json_to_sheet(v); ws['!cols'] = Object.keys(v[0] || {}).map((c) => ({ wch: c === '종목' || c === '메모' ? 28 : 13 })); X.utils.book_append_sheet(book, ws, k); }
-      const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', file = new File([X.write(book, { type: 'array', bookType: 'xlsx' })], `투자관리_${today()}.xlsx`, { type });
+      const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', file = new File([X.write(book, { type: 'array', bookType: 'xlsx' })], `폴리오_${today()}.xlsx`, { type });
       // 홈 화면에 더한 아이폰 앱에서는 내려받기 대신 공유 창으로 파일을 저장한다
       if (navigator.standalone && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') throw e; msg.textContent = ''; return; } }
       else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
