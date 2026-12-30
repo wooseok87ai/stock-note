@@ -59,3 +59,13 @@ def test_past_is_kept_and_fits_in_one_cell(monkeypatch, tmp_path):
     rows = [[f"26{m:02}{d:02}", 123456789] for m in range(1, 13) for d in range(1, 29)] * 9
     small = n.fit({"books": []}, {"일반": rows})["past"]["일반"]
     assert len(small) < len(rows) / 20 and small[0] == ["260128", 123456789] and len(json.dumps(small)) < 45000
+
+
+def test_a_split_after_everything_was_sold_is_undone():
+    usd = dict(cur_cd="USD")
+    got = past.replay([stock("외화증권매수", "2026-01-06", 10, 1.0, "US1", **usd), stock("외화증권매도", "2026-02-06", 10, 1.1, "US1", **usd)], n.num, n.day, n.won, {"2026-01-06": 0})
+    book, cuts, rates = {"US1": {"2026-01-06": 20.0, "2026-02-06": 22.0}}, {"US1": [("2026-05-01", 1 / 20)]}, {"USD": {"2026-01-06": 1000.0}}
+    assert round(past.worth(got, ["2026-01-06"], book, rates, cuts)[0]["value"]) == 10000 and past.odd(got, book, cuts) == 0 and past.odd(got, book, {}) == 1
+    # 가진 채로 병합된 것은 거래 기록의 비율을 쓰고 두 번 되돌리지 않는다
+    got["splits"] = [("2026-05-04", "US1", "US1", 1 / 20)]
+    assert round(past.worth(got, ["2026-01-06"], book, rates, cuts)[0]["value"]) == 10000

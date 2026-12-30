@@ -124,28 +124,29 @@ def ticker(isin: str) -> str:
     return next((q["symbol"] for q in res.json().get("quotes", [])), "")
 
 
-def world(symbol: str, start: str) -> dict[str, float]:
-    """미국 등 해외 종목의 종가. 액면분할은 지금 주식 수에 맞춰져 있고 배당은 빼지 않은 값이다."""
+def world(symbol: str, start: str) -> tuple[dict[str, float], list]:
+    """미국 등 해외 종목의 종가와 분할·병합 [(날짜, 1주가 몇 주로)]. 종가는 그 뒤의 분할·병합까지 반영한 값이고 배당은 빼지 않았다."""
     t0 = int((date.fromisoformat(start) - date(1970, 1, 1)).days * 86400)
-    res = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}", params={"period1": t0, "period2": 4102444800, "interval": "1d"}, headers=WEB, timeout=30)
+    res = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}", params={"period1": t0, "period2": 4102444800, "interval": "1d", "events": "split"}, headers=WEB, timeout=30)
     res.raise_for_status()
     got = res.json()["chart"]["result"][0]
     shift = got["meta"].get("gmtoffset", 0)
-    return {(date(1970, 1, 1) + timedelta(days=(s + shift) // 86400)).isoformat(): c
-            for s, c in zip(got.get("timestamp", []), got["indicators"]["quote"][0]["close"]) if c}
+    on = lambda s: (date(1970, 1, 1) + timedelta(days=(s + shift) // 86400)).isoformat()
+    cuts = [(on(x["date"]), x["numerator"] / x["denominator"]) for x in got.get("events", {}).get("splits", {}).values()]
+    return {on(s): c for s, c in zip(got.get("timestamp", []), got["indicators"]["quote"][0]["close"]) if c}, cuts
 
 
-def prices(code: str, start: str, known: str = "") -> dict[str, float]:
-    """종목 하나의 날짜별 종가. 찾지 못하면 비어 있다."""
+def prices(code: str, start: str, known: str = "") -> tuple[dict[str, float], list]:
+    """종목 하나의 날짜별 종가와 분할·병합. 찾지 못하면 비어 있다."""
     try:
         if re.fullmatch(r"[0-9][0-9A-Z]{5}", code):
-            return krx(code)
+            return krx(code), []
         if re.fullmatch(r"M\d{8}", code):
-            return gold("M04020000", start)      # 100g짜리도 1g 값은 거의 같다
+            return gold("M04020000", start), []      # 100g짜리도 1g 값은 거의 같다
         name = known or ticker(code)
-        return world(name, start) if name else {}
-    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
-        return {}
+        return world(name, start) if name else ({}, [])
+    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError):
+        return {}, []
 
 
 def near(book: dict[str, float], keys: list[str], when: str, days: int = 14):
@@ -164,7 +165,40 @@ def fridays(start: str, end: str) -> list[str]:
     return out
 
 
-def worth(got: dict, when: list[str], books: dict[str, dict], rates: dict[str, dict]) -> list[dict]:
+def chain(got: dict, k: str, d: str) -> tuple[str, float, list[str]]:
+    """d에 가진 종목 k가 거래 기록의 분할·병합을 거쳐 지금 어떤 종목 몇 주인지. 마지막 값은 그 분할·병합의 날짜."""
+    last, ratio, dates = k, 1.0, []
+    for at, old, new, r in got["splits"]:
+        if old == last:
+            dates.append(at)
+            last, ratio = new, ratio * (r if at > d else 1)
+    return last, ratio, dates
+
+
+def undo(cuts: list, dates: list[str], d: str) -> float:
+    """d의 종가를 그때 실제로 거래된 값으로 되돌리는 비율. 거래 기록에 있는 분할·병합은 주식 수를 맞추므로 여기서는 뺀다."""
+    out = 1.0
+    for at, r in cuts:
+        if at > d and not any(abs((date.fromisoformat(at) - date.fromisoformat(x)).days) <= 30 for x in dates):
+            out *= r
+    return out
+
+
+def odd(got: dict, books: dict[str, dict], cuts: dict[str, list]) -> int:
+    """거래한 가격이 그 무렵 종가와 크게 달라(0.6배 밑이나 1.7배 위) 시세를 의심해야 하는 종목 수."""
+    bad = 0
+    for k, trades in got["trades"].items():
+        hit = 0
+        for d, price in trades:
+            last, ratio, dates = chain(got, k, d)
+            keys = sorted(books.get(last, {}))
+            p = near(books.get(last, {}), keys, d)
+            hit += p is not None and not 0.6 < price / (p * ratio * undo(cuts.get(last, []), dates, d)) < 1.7
+        bad += hit > 0
+    return bad
+
+
+def worth(got: dict, when: list[str], books: dict[str, dict], rates: dict[str, dict], cuts: dict[str, list] | None = None) -> list[dict]:
     """날짜마다의 순자산. guess는 종가를 몰라 거래한 가격으로 대신한 금액의 비율."""
     keys, names, out = {k: sorted(v) for k, v in books.items()}, [d for d, _ in got["days"]], []
     fxkeys = {c: sorted(v) for c, v in rates.items()}
@@ -174,10 +208,8 @@ def worth(got: dict, when: list[str], books: dict[str, dict], rates: dict[str, d
             continue
         s, stock, guess, bad = got["days"][i][1], 0.0, 0.0, 0
         for k, q in s["qty"].items():
-            last, ratio = k, 1.0
-            for at, old, new, r in got["splits"]:
-                if at > d and old == last:
-                    last, ratio = new, ratio * r
+            last, ratio, dates = chain(got, k, d)
+            ratio *= undo((cuts or {}).get(last, []), dates, d)
             p = near(books.get(last, {}), keys.get(last, []), d)
             foreign = not re.fullmatch(r"[0-9][0-9A-Z]{5}|M\d{8}", k)
             rate = near(rates.get("USD", {}), fxkeys.get("USD", []), d) if foreign else 1

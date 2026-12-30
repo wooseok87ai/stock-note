@@ -448,19 +448,20 @@
   }
 
   /* ---------- 매매 일지 ---------- */
+  const paidOut = (t) => t.type === '이자' && +t.amount < 0, nameOf = (t) => t.name || t.code || (paidOut(t) ? '낸 이자' : '');
   const lentTag = (t) => (t.credit ? ' <span class="tag b">신용</span>' : '');
-  const tradeList = (l) => `<ul class="list">${l.map((t) => { const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t); return `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span> <b>${esc(t.name || t.code || t.account)}</b>${lentTag(t)}</span><b class="num">${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>
+  const tradeList = (l) => `<ul class="list">${l.map((t) => { const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t); return `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span> <b>${esc(nameOf(t) || t.account)}</b>${lentTag(t)}</span><b class="num">${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>
     <small class="num">${dot(t.date)} ${esc(t.account)}${t.qty ? `<br>${cnt(t.qty)}주 × ${won(t.price)}` : ''}</small><small class="num ${t.pnl ? tone(t.pnl) : ''}">${flow ? { moved: '계좌 사이 이동', offer: '공모주 청약', cash: '' }[L.flowKind(t)] : t.pnl === undefined ? '' : t.pnl === null ? '손익 모름' : sign(t.pnl) + (t.rate === null ? '' : ` (${pct(t.rate)})`)}</small>
     ${t.memo ? `<span class="small" style="grid-column:1/3;text-align:left;color:var(--ink)">${esc(t.memo)}</span>` : ''}</button></li>`; }).join('')}</ul>`;
   // 표의 한 줄. 줄 어디를 눌러도 고치는 창이 열리고, 이름은 키보드로도 누를 수 있다
-  const rowGo = (t) => `data-do="editTrade" data-id="${esc(t.id)}"`, rowName = (t) => `<button class="text" ${rowGo(t)}>${esc(t.name || t.code || '-')}</button>`;
+  const rowGo = (t) => `data-do="editTrade" data-id="${esc(t.id)}"`, rowName = (t) => `<button class="text" ${rowGo(t)}>${esc(nameOf(t) || '-')}</button>`;
   const tradeTable = (l) => table(['날짜', '구분', '종목', '계좌', '#수량', '#단가', '#금액', '#손익', '#수익률', '메모'], l.map((t) => {
     const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t), kind = flow ? { moved: '계좌 사이 이동', offer: '공모주 청약' }[L.flowKind(t)] || '' : '', c = t.pnl ? tone(t.pnl) : '';
     return [[dot(t.date), `<span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span>`, rowName(t) + lentTag(t), esc(t.account), t.qty ? cnt(t.qty) + '주' : '', t.qty ? won(t.price) : '', `<b>${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>`, t.pnl === undefined || flow ? '' : t.pnl === null ? ['모름', 'soft'] : [sign(t.pnl), c], Number.isFinite(t.rate) && !flow ? [pct(t.rate), c] : '', [esc([kind, t.memo].filter(Boolean).join(', ')), 'note']], rowGo(t)];
   }));
   function journal() {
     if (!ledger().length) return nothing();
-    const whole = inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || t.name === '신용 이자') : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
+    const whole = inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || paidOut(t)) : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
     const aside = (x, what) => (x.in || x.out ? `<p class="small">${what}은 위 금액에서 뺐습니다. 들어온 돈 ${won(x.in)}, 나간 돈 ${won(x.out)}.</p>` : '');
     return `<div class="bar">${yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만'], ['2', '신용만']], view.flow || '')}
       ${flow ? `<dl class="figs three">${fig('더 넣은 돈', sign(f.cash.in - f.cash.out), '입금에서 출금을 뺌')}${fig('넣은 돈', won(f.cash.in))}${fig('뺀 돈', won(f.cash.out))}</dl>${aside(f.moved, '증권사 안의 내 계좌 사이에서 옮긴 돈(대체)')}${aside(f.offer, '공모주 청약에 넣고 돌려받은 돈')}`

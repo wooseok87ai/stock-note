@@ -126,7 +126,7 @@ def test_credit_trades_are_marked():
     rows = n.settle_moves(n.parse_trades([{**ROW, "sps_cd_krl_anm": "신용대출매수(코스피)(유통융자)"}, ROW, {**ROW, "sps_cd_krl_anm": "신용대출매도(코스피)(자기융자)"},
                                           {**ROW, "sps_cd_krl_anm": "자기신용융자이자(자기융자)", "trd_qty": 0, "trd_amt": 5}, {**ROW, "sps_cd_krl_anm": "예탁금이용료", "trd_qty": 0}])[0])
     name = ROW["iem_nm"]
-    assert [(t["type"], t["name"]) for t in rows] == [("매수", name + " (신용)"), ("매수", name), ("매도", name + " (신용)"), ("이자", "신용 이자"), ("이자", "")]
+    assert [(t["type"], t["name"]) for t in rows] == [("매수", name + " (신용)"), ("매수", name), ("매도", name + " (신용)"), ("이자", ""), ("이자", "")]
     assert not any("credit" in t for t in rows)
 
 

@@ -191,7 +191,7 @@ def parse_trades(rows: list[dict]) -> tuple[list[dict], int]:
             continue
         named = stock or what == "배당"
         # 입출금은 상대방 이름 대신 "이체입금", "대체출금" 같은 증권사의 종류 이름만 남긴다. 앱이 계좌 사이 이동을 가려낸다
-        label = re.sub(r"\s|\d{4,}", "", str(r.get("label") or text or "")) if what in ("입금", "출금") else "신용 이자" if owed(text) and re.search("신용|융자", str(text)) else ""
+        label = re.sub(r"\s|\d{4,}", "", str(r.get("label") or text or "")) if what in ("입금", "출금") else ""
         paid = num(r.get("int_amt")) + num(r.get("rvb_odu_fee")) if what == "매도" else 0      # 신용으로 산 것을 팔 때 낸 이자
         # 상해 종목 600519처럼 한국 코드와 모양이 같은 것이 있어, 해외 종목은 코드 없이 이름으로 묶는다
         out.append({"date": when, "type": what, "code": code_of(r.get("iem_cd")) if named and not cur else "",
@@ -528,13 +528,14 @@ def estimate(a: dict, today: date) -> list[list]:
     pages = ask(ASSETS, asset_body(no))
     names = {past.key_of(r): str(r.get("tck_iem_cd") or "").strip() for p in pages for r in (p.get("Output_1") or [])}
     codes = {k for _, s in got["days"] for k in s["qty"]} | {s[2] for s in got["splits"]}
-    books = {k: past.prices(k, first, names.get(k, "")) for k in sorted(codes)}
+    found = {k: past.prices(k, first, names.get(k, "")) for k in sorted(codes)}
+    books, cuts = {k: v[0] for k, v in found.items()}, {k: v[1] for k, v in found.items()}
     if codes and not any(books.values()):
         raise SyncError("과거 시세를 하나도 받지 못했습니다")
-    out = past.worth(got, past.fridays(first, today.isoformat()), books, rates)
+    out = past.worth(got, past.fridays(first, today.isoformat()), books, rates, cuts)
     net = num(next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), {}).get("nas_amt"))
     print(f"{a['name']}: 과거 순자산 추정 {len(out)}개 ({first}부터)" + (f", 오늘 추정은 증권사 순자산보다 {(out[-1]['value'] / net - 1) * 100:+.2f}%" if net else "")
-          + f", 종가를 못 찾은 종목 {sum(not b for b in books.values())}/{len(books)}개, 거래 가격으로 대신한 비율은 많아야 {max(x['guess'] for x in out) * 100:.1f}%")
+          + f", 종가를 못 찾은 종목 {sum(not b for b in books.values())}/{len(books)}개, 거래 가격과 종가가 크게 다른 종목 {past.odd(got, books, cuts)}개, 거래 가격으로 대신한 비율은 많아야 {max(x['guess'] for x in out) * 100:.1f}%")
     return [[x["date"][2:].replace("-", ""), round(x["value"])] for x in out]
 
 
