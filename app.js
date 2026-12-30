@@ -548,8 +548,21 @@
   const val = (n) => (n === null || n === undefined || n === '' ? '' : n);
   const read = (f, k) => { const s = String(f.get(k) ?? '').replace(/,/g, '').trim(); if (s === '') return null; const n = Number(s); if (!Number.isFinite(n) || n < 0) throw new Error(`"${s}"은(는) 숫자가 아닙니다.`); return n; };
 
-  const row = (h = {}, safe = SAFE.test(h.name || '')) => `<div class="edit" data-row><div class="grid" style="margin:0"><label class="full">종목명<input name="name" value="${esc(h.name)}" autocomplete="off"></label>
-    <label>종목코드 (6자리)<input name="code" value="${esc(h.code)}" autocomplete="off" maxlength="6"></label><label>목표 비중(%)<input name="target" inputmode="decimal" value="${val(h.target)}"></label>
+  // 종목코드로 이름 찾기. lib/krx.txt는 한 줄에 "코드<탭>이름"이고, 처음 쓸 때 한 번만 받는다
+  let krx = null;
+  const loadNames = () => (krx ??= fetch('lib/krx.txt').then((r) => { if (!r.ok) throw new Error(); return r.text(); }).then((s) => new Map(s.split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('\t')))).catch(() => { krx = null; return new Map(); }));
+  const nameFor = async (code) => data.holdings.find((h) => h.code === code && h.name)?.name.replace(/ \((신용|담보대출)\)$/, '') || (await loadNames()).get(code) || '';
+  async function fillName(input) {
+    const box = input.closest('.grid'), to = $('[name=name]', box), hint = $('.hint', box), raw = input.value.trim(), code = raw.length === 6 ? I.code(raw) : '';
+    const mine = () => !to.value.trim() || to.value === to.dataset.auto;      // 직접 적은 이름은 바꾸지 않는다
+    if (hint) hint.textContent = '';
+    const name = code ? await nameFor(code) : '';
+    if (input.value.trim() !== raw || !input.isConnected) return;              // 찾는 사이에 코드를 고쳤다
+    if (mine()) { to.value = to.dataset.auto = name; const safe = $('[data-safe]', box); if (safe && name) safe.checked = SAFE.test(name); }
+    if (hint) hint.textContent = code && !name && !to.value.trim() ? '이 코드의 이름을 찾지 못했습니다. 종목명을 직접 적어 주세요.' : raw.length === 6 && !code ? '종목코드를 확인해 주세요.' : '';
+  }
+  const row = (h = {}, safe = SAFE.test(h.name || '')) => `<div class="edit" data-row><div class="grid" style="margin:0"><label>종목코드 (6자리)<input name="code" value="${esc(h.code)}" autocomplete="off" autocapitalize="characters" maxlength="6"></label><label>목표 비중(%)<input name="target" inputmode="decimal" value="${val(h.target)}"></label>
+    <label class="full">종목명 (코드를 넣으면 자동)<input name="name" value="${esc(h.name)}" autocomplete="off"></label><small class="full hint" role="status"></small>
     <label>수량<input name="qty" inputmode="decimal" value="${val(h.qty)}"></label><label>평균 단가<input name="avg" inputmode="decimal" value="${val(h.avg)}"></label>
     <label class="full check irp"><input type="checkbox" data-safe ${safe ? 'checked' : ''}>IRP 안전자산 (예금, 머니마켓, 채권형, 채권혼합, 적격 TDF)</label><label class="full">직접 입력가 (구글에 시세가 없는 펀드 등만)<input name="manual" inputmode="decimal" value="${val(h.manual)}"></label></div><button type="button" class="text bad" data-do="dropRow">이 종목 빼기</button></div>`;
   function editAccount(name, kind) {
@@ -583,6 +596,8 @@
     if (!name) throw new Error('계좌 이름을 적어 주세요.');
     if (/\d{5,}|\d+-\d+-\d+/.test(name)) throw new Error('계좌번호 대신 "단기", "연금저축" 같은 이름을 적어 주세요.');
     if (name !== old && data.accounts.some((a) => a.name === name)) throw new Error('같은 이름의 계좌가 이미 있습니다.');
+    // 이름을 찾는 중에 저장을 눌렀거나 코드만 적은 종목도 이름을 채운다
+    await Promise.all($$('[data-row] [name=code]', form).filter((el) => el.value.trim() && !$('[name=name]', el.closest('.grid')).value.trim()).map(fillName));
     const rows = $$('[data-row]', form).map((el) => {
       const g = new FormData(); $$('input', el).forEach((i) => g.append(i.name, i.value));
       const raw = g.get('code').trim().toUpperCase(), code = I.code(raw), nm = g.get('name').trim();
@@ -717,7 +732,7 @@
   /* ---------- 누르기 ---------- */
   const confirmed = (el, text) => { if (el.dataset.sure) return true; el.dataset.sure = '1'; el.textContent = text; return false; };
   const actions = {
-    close: () => dialog.close(), import: importStart, addRow: () => $('#rows').insertAdjacentHTML('beforeend', row()),
+    close: () => dialog.close(), import: importStart, addRow: () => { $('#rows').insertAdjacentHTML('beforeend', row()); $('#rows [data-row]:last-child [name=code]').focus(); loadNames(); },
     sample: () => { sample = true; data = structuredClone(window.SAMPLE); location.hash = 'dash'; render(); },
     disconnect: () => { store(CONF, null); store(DATA, null); conf = data = null; sample = false; view.account = ''; if (dialog.open) dialog.close(); notice(''); render(); },
     editAccount: (el) => editAccount(el.dataset.name, el.dataset.kind), editTrade: (el) => editTrade(el.dataset.id, el.dataset.kind), editPaid: (el) => editPaid(el.dataset.name), editMoves: (el) => editMoves(el.dataset.name, el.dataset.fill),
@@ -775,6 +790,7 @@
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });
   document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form]?.(e.target); });
+  document.addEventListener('input', (e) => { if (e.target.name === 'code' && !e.target.readOnly) fillName(e.target); });
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.dataset.view) { view[t.dataset.view] = t.value; view.month = ''; view.limit = 60; render(); }

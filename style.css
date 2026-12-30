@@ -171,3 +171,4 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 /* 리밸런싱하지 않는 구간의 띠 */
 .pension .track{margin-top:11px}.pension .track s{position:absolute;inset-block:-5px;border-radius:5px;background:light-dark(color-mix(in srgb,var(--s1) 20%,var(--bg)),color-mix(in srgb,var(--s1) 38%,var(--bg)))}.pension .track.off i{background:var(--s2)}
 .rows>li>.room{grid-column:1/-1;margin-top:9px;font-size:13px;text-align:left;white-space:normal}.room b{margin-left:8px;color:light-dark(#b8480f,#ff9b63);font-weight:600}
+.hint{color:light-dark(#b8480f,#ff9b63)}.hint:empty{display:none}
