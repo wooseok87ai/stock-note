@@ -268,6 +268,8 @@
   // 넓은 화면에서는 목록 대신 표로 보여 준다. heads: 제목 앞에 #이 있으면 숫자 칸
   const pc = matchMedia('(min-width:1000px)'); pc.addEventListener('change', () => { if (data && !dialog.open) render(); });
   const table = (heads, rows) => `<div class="wide"><table class="pc"><thead><tr>${heads.map((h) => `<th${h[0] === '#' ? ' class="n"' : ''}>${h.replace('#', '')}</th>`).join('')}</tr></thead><tbody>${rows.map(([cells, attr = '']) => `<tr ${attr}>${cells.map((c, i) => { const [t, k = ''] = Array.isArray(c) ? c : [c]; return `<td class="${heads[i][0] === '#' ? 'n num ' : ''}${k}">${t}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  // 외화 현금 한 칸. 외화 금액을 크게, 원화로 바꾼 금액과 환율을 작게
+  const coinFig = (h) => fig(`${esc(coin(h))} 현금`, `${(+h.qty || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${esc(coin(h))}`, h.value === null ? '환율을 모릅니다' : `${won(h.value)}, 1${esc(coin(h))}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원`);
   const fig = (t, v, s = '', c = '') => `<div><dt>${t}</dt><dd class="num ${c}">${v}${s ? `<small>${s}</small>` : ''}</dd></div>`;
   const spanPick = () => seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span), spanStart = () => (view.span ? new Date(Date.parse(today()) - view.span * 864e5).toISOString().slice(0, 10) : '');
   // 계좌 탭의 순자산과 원금 판. 모든 계좌와 한 계좌가 같은 모양이다
@@ -426,13 +428,13 @@
 
   /* ---------- 종목과 계좌 ---------- */
   // 가진 종목과 외화 현금. 종목 화면과 계좌 화면이 함께 쓴다
-  function holding(list) {
+  function holding(list, money = true) {
     const hs = list.flatMap((x) => x.live), coins = hs.filter(coin), own = hs.filter((h) => !coin(h)), known = own.filter((h) => h.value !== null), value = add(known, (h) => h.value), gain = add(known, (h) => h.gain), cost = add(known.filter((h) => h.gain !== null), (h) => h.cost), lent = known.filter((h) => / \((신용|담보대출)\)$/.test(h.name)), debt = add(list, (x) => x.debt);
     const rate = (h) => (h.gain === null || h.gain === undefined ? -Infinity : h.gain / h.cost), move = (h) => (h.today === null ? -Infinity : h.change), sorted = own.sort({ value: (a, b) => (b.value || 0) - (a.value || 0), rate: (a, b) => rate(b) - rate(a), change: (a, b) => move(b) - move(a) }[view.sort]);
     const name = (h) => { const m = /^(.*) \((신용|담보대출)\)$/.exec(h.name); return m ? `${esc(m[1])} <span class="tag c">${m[2]}</span>` : esc(h.name || h.code); };
     const html = `<section><div class="bar"><h2>가진 종목</h2>${seg('sort', [['value', '금액순'], ['rate', '수익률순'], ['change', '오늘 등락순']], view.sort)}</div>
       ${own.length && pc.matches ? table(['종목', ...(view.account ? [] : ['계좌']), '#수량', '#평균 단가', '#지금 가격', '#오늘', '#평가금액', '#손익', '#수익률', '#비중'], sorted.map((h) => [[`<b>${name(h)}</b>`, ...(view.account ? [] : [esc(h.account)]), cnt(h.qty) + (isGold(h) ? 'g' : '주'), won(h.avg || 0), h.use ? won(h.use) : '시세 없음', h.today === null || !h.use ? '' : [pct(h.change / 100), tone(h.change)], h.value === null ? '' : `<b>${won(h.value)}</b>`, h.gain === null ? '' : [sign(h.gain), tone(h.gain)], h.gain === null ? '' : [pct(h.gain / h.cost), tone(h.gain)], h.value === null || !(value > 0) ? '' : (h.value / value * 100).toFixed(1) + '%']])) : own.length ? `<ul class="rows">${sorted.map((h) => `<li><b>${name(h)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${isGold(h) ? 'g' : '주'}, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}${h.today === null ? '' : ` <span class="${tone(h.change)}">오늘 ${pct(h.change / 100)}</span>`}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)}<br>${pct(h.gain / h.cost)}`}</small></li>`).join('')}</ul>` : '<p class="soft">가진 종목이 없습니다.</p>'}</section>
-      ${coins.length ? `<section><h2>외화 현금</h2><ul class="rows">${coins.map((h) => `<li><b>${esc(h.name)}</b><b class="num">${h.value === null ? '' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${coin(h)}, 1${coin(h)}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</small></li>`).join('')}</ul></section>` : ''}`;
+      ${coins.length && money ? `<section><h2>외화 현금</h2><ul class="rows">${coins.map((h) => `<li><b>${esc(h.name)}</b><b class="num">${h.value === null ? '' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${coin(h)}, 1${coin(h)}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</small></li>`).join('')}</ul></section>` : ''}`;
     return { html, own, value, gain, cost, lent, debt };
   }
   function stocks() {
@@ -457,13 +459,13 @@
       <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([, e]) => e?.auto))}</p></section>`;
   }
   function accountPage(a) {
-    const x = account(a), e = earned(a), h = holding([x]), l = rowsAll(), n = esc(a.name);
+    const x = account(a), e = earned(a), h = holding([x], false), l = rowsAll(), coins = x.live.filter(coin), n = esc(a.name);
     const parts = [...h.own.filter((y) => y.value !== null).map((y) => [y.name || y.code, y.value]), ...x.live.filter((y) => coin(y) && y.value !== null).map((y) => [y.name, y.value]), ...(x.cash > 0 ? [['원화 현금', x.cash]] : [])].sort((p, q) => q[1] - p[1]);
     return `<div class="bar"><button data-do="pickAccount" data-name="">모든 계좌 보기</button><div class="row"><button data-do="editPaid" data-name="${n}">${e && !e.auto ? '원금 고치기' : '원금 적기'}</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${n}" data-fill="">입금과 매매 적기</button>`}<button data-do="editAccount" data-name="${n}">계좌 고치기</button></div></div>
       <div class="lead-row">${worthCard('worth', [a], a.name, `${n} 순자산${x.debt ? ' (빌린 돈을 뺀 금액)' : ''}`, x.total, x.today)}
         <section><h2>비중</h2>${parts.length ? shares(parts.slice(0, 5).concat(parts.length > 5 ? [[`나머지 ${parts.length - 5}개`, add(parts.slice(5), (p) => p[1])]] : []), add(parts, (p) => p[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}${x.debt ? '<p class="small">빌린 돈을 빼기 전 금액에서 차지하는 몫입니다.</p>' : ''}</section></div>
       ${x.missing ? noPrice([x]) : ''}
-      <dl class="figs">${e && !e.missing ? fig('누적 수익', sign(e.gain), `${e.rate === null ? '' : pct(e.rate) + ', '}원금 ${won(e.put)}`, tone(e.gain)) : fig('누적 수익', '-', e ? '가격을 모르는 종목이 있습니다' : '원금을 적으면 나옵니다')}${fig('안 판 종목 손익', sign(h.gain), h.cost ? pct(h.gain / h.cost) : '', tone(h.gain))}${fig(x.live.some(coin) ? '원화 현금' : '현금', won(x.cash))}${fig('빌린 돈', x.debt ? won(x.debt) : '없음')}</dl>
+      <dl class="figs${coins.length ? ' many' : ''}">${e && !e.missing ? fig('누적 수익', sign(e.gain), `${e.rate === null ? '' : pct(e.rate) + ', '}원금 ${won(e.put)}`, tone(e.gain)) : fig('누적 수익', '-', e ? '가격을 모르는 종목이 있습니다' : '원금을 적으면 나옵니다')}${fig('안 판 종목 손익', sign(h.gain), h.cost ? pct(h.gain / h.cost) : '', tone(h.gain))}${fig(coins.length ? '원화 현금' : '현금', won(x.cash))}${coins.map(coinFig).join('')}${fig('빌린 돈', x.debt ? won(x.debt) : '없음')}</dl>
       ${h.html}
       <section><div class="bar"><h2>최근 거래</h2>${l.length > 10 ? '<a class="btn" href="#journal">매매 일지에서 모두 보기</a>' : ''}</div>${l.length ? (pc.matches ? tradeTable : tradeList)(l.slice(0, 10)) : '<p class="soft">아직 거래 기록이 없습니다.</p>'}<p class="small" style="margin-top:12px">${origin(a)}</p></section>`;
   }

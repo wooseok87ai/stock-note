@@ -184,3 +184,6 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 /* 옆 카드가 더 길면 그래프가 남는 높이를 채운다 */
 .hero{display:flex;flex-direction:column}.hero figure{flex:1 0 auto}.hero figure svg{position:absolute;inset:0 0 auto}.alone{margin-bottom:12px}
 @media(min-width:1000px){.alone{margin-bottom:16px}}
+/* 외화 현금이 있는 계좌는 칸이 다섯 개 이상 */
+@media(min-width:1240px){.figs.many{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.figs.many dd{font-size:24px}}
+.figs.many dd small{white-space:normal}
