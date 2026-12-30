@@ -90,7 +90,7 @@
     return `<div class="orders"><h2>${r.errors.length ? '계산하려면 확인이 필요합니다' : o.length ? `${won(b.amount)}으로 목표에 맞춰 살 수량` : '이 돈으로 살 수 있는 것이 없습니다'}</h2>
       ${r.errors.length ? `<p class="small">${esc(r.errors.join(' '))}</p>` : `${o.length ? `<ol>${o.map((i) => `<li><span class="tag b">매수</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">1주 ${won(i.price)}, 약 ${won(i.amount)}</small></li>`).join('')}</ol>` : ''}
       <p class="small">${esc(b.at)} 시세로 계산했습니다. ${b.cash > 0 ? `계좌에 있던 현금 ${won(b.cash)}도 함께 씁니다. ` : ''}사고 나면 현금 약 ${won(r.cashAfter)}이 남습니다.${r.capped ? ' 위험자산이 계좌의 70%를 넘지 않게 줄였습니다.' : ''}${off ? ' 사고 나서도 허용 폭을 벗어난 종목이 있습니다. 산 것을 적고 나면 파는 주문까지 계산해 드립니다.' : ''}</p>`}
-      <div class="row">${a.autoAt || !o.length ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="buy">산 대로 적기</button>`}<button data-do="closeCalc" data-name="${esc(a.name)}">닫기</button></div></div>`;
+      <div class="row">${a.autoAt || !o.length ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="buy">매매 일지 입력</button>`}<button data-do="closeCalc" data-name="${esc(a.name)}">닫기</button></div></div>`;
   }
   // 누른 순간의 시세를 새로 받아 계산한다. 받지 못하면 마지막 시세로 계산하고 그 시각을 적는다
   async function calculate(form) {
@@ -564,7 +564,7 @@
       // 리밸런싱하지 않는 구간. 계산(lib/rebalance.js)과 같은 기준이다
       const room = (i) => [Math.max(0, i.target - band) * 100, Math.min(1, i.target + band) * 100], off = (i) => { const [lo, hi] = room(i); return !set || !i.price ? '' : (i.target ? part(i) > hi + 1e-7 : i.qty > 0) ? '높음' : part(i) < lo - 1e-7 ? '낮음' : ''; };
       const fix = `<div class="orders">${o.length ? `<p class="small">주문 뒤 현금 약 ${won(r.cashAfter)}.${o[0].side === '매도' && o.at(-1).side === '매수' ? ' 매도가 체결된 다음에 매수하세요.' : ''}</p><ol>${o.map((i) => `<li><span class="tag ${i.side === '매도' ? 's' : 'b'}">${i.side}</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">약 ${won(i.amount)}</small></li>`).join('')}</ol>
-        <div class="row"><button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="1">주문한 대로 적기</button>`}</div>` : ''}</div>`;
+        <div class="row"><button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="1">매매 일지 입력</button>`}</div>` : ''}</div>`;
       const n1 = (v) => +v.toFixed(1);
       return `<section class="two pension"><div><h2>${esc(a.name)} <span class="num soft">${won(x.total)}</span></h2>${((e) => (e ? `<p class="earned num">누적 수익 ${e.missing ? '<b>가격을 모르는 종목이 있어 계산하지 못했습니다</b>' : earnedText(e)}<br><small>원금 ${won(e.put)}${e.later ? ` (${dot(e.since)} 뒤에 넣은 ${won(e.later)} 포함)` : ''}</small> <button class="text" data-do="editPaid" data-name="${esc(a.name)}">원금 고치기</button></p>` : `<p class="earned"><button data-do="editPaid" data-name="${esc(a.name)}">원금 적고 누적 수익률 보기</button></p>`))(earned(a))}${items.length ? `<ul class="rows">${items.map((i) => `<li><b>${esc(i.name)}</b><span class="num"><b>${i.price ? part(i).toFixed(1) + '%' : '시세 없음'}</b>${set ? ` <small>목표 ${n1(i.target * 100)}%</small>` : ''}</span><div class="track${off(i) ? ' off' : ''}">${i.target ? `<s style="left:${room(i)[0].toFixed(2)}%;width:${(room(i)[1] - room(i)[0]).toFixed(2)}%"></s>` : ''}<i style="width:${Math.min(100, part(i)).toFixed(2)}%"></i>${i.target ? `<em style="left:${(i.target * 100).toFixed(2)}%"></em>` : ''}</div>${set ? `<small class="room num">${i.target ? `유지 구간 ${n1(room(i)[0])}~${n1(room(i)[1])}%` : '목표가 없는 종목'}${off(i) ? `<b>${off(i) === '높음' ? '구간보다 높음' : '구간보다 낮음'}</b>` : ''}</small>` : ''}</li>`).join('')}</ul>` : '<p class="soft">아직 적은 종목이 없습니다.</p>'}</div>
         <div>${set ? `${calcForm(a, b)}${b ? buyBox(a, b, band) : `<p class="small">지금 있는 현금 ${won(x.cash)}도 함께 씁니다.${habit(a).type === 'IRP' ? ' IRP는 위험자산을 70%까지만 삽니다.' : ''}</p>`}
@@ -665,13 +665,37 @@
   }
 
   /* ---------- 손으로 관리하는 계좌의 입금과 매매 ---------- */
+  // 계산한 주문을 채워 두고, 실제로 체결된 수량과 금액으로 고쳐 넣는 창
+  function editOrders(name, fill) {
+    const a = data.accounts.find((x) => x.name === name), m = fill === 'buy' ? buying(a) : null, orders = m ? m.r.orders : plan(a).r.orders;
+    const rows = orders.map((o) => ({ o, i: data.holdings.findIndex((h) => h.account === name && !(h.qty < 0) && (o.code ? h.code === o.code : h.name === o.name)) })).filter((x) => x.i >= 0);
+    open(`<form data-form="moves" data-name="${esc(name)}" data-cash="${+a.cash || 0}"><h2>${esc(name)} 매매 일지 입력</h2><p class="small">체결된 수량과 금액으로 고친 뒤 입력을 눌러 주세요. 사지 않은 종목은 수량을 0으로 적습니다.</p>
+      <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric" value="${m?.amount ? cnt(m.amount) : ''}"></label></div>
+      <ul class="fills">${rows.map(({ o, i }) => `<li data-move="${i}" data-price="${o.amount / o.qty}"><input type="hidden" name="side" value="${o.side || '매수'}"><p><span class="tag ${o.side === '매도' ? 's' : 'b'}">${o.side || '매수'}</span> <b>${esc(o.name)}</b> <small class="num" data-each></small></p>
+        <label>수량(주)<input name="qty" inputmode="decimal" value="${cnt(o.qty)}"></label><label>금액(원)<input name="amount" inputmode="numeric" value="${cnt(Math.round(o.amount))}"></label></li>`).join('')}</ul>
+      <label>매매 뒤 현금(원). 비워 두면 계산한 값이 들어갑니다<input name="cash" inputmode="numeric"></label>${foot('입력')}</form>`);
+    fillSums($('form', dialog));
+  }
+  // 수량을 고치면 금액을 따라 바꾸되, 금액을 직접 고친 종목은 그대로 둔다
+  function fillSums(form, changed) {
+    const num = (el) => +String(el?.value || '').replace(/,/g, '') || 0, row = changed?.closest('[data-move]');
+    if (row && changed.name === 'amount') row.dataset.own = '1';
+    if (row && changed.name === 'qty' && !row.dataset.own) $('[name=amount]', row).value = cnt(Math.round(num(changed) * row.dataset.price));
+    let cash = +form.dataset.cash + num(form.elements.deposit);
+    for (const li of $$('[data-move]', form)) {
+      const q = num($('[name=qty]', li)), sum = num($('[name=amount]', li));
+      $('[data-each]', li).textContent = q && sum ? `1주 ${won(sum / q)}` : '적지 않음';
+      if (q) cash += $('[name=side]', li).value === '매도' ? sum : -sum;
+    }
+    form.elements.cash.placeholder = cnt(Math.round(cash));
+  }
   function editMoves(name, fill) {
-    const a = data.accounts.find((x) => x.name === name), m = fill === 'buy' ? buying(a) : null, orders = m ? m.r.orders : fill ? plan(a).r.orders : [];
+    if (fill) return editOrders(name, fill);
     const held = data.holdings.map((h, i) => ({ ...L.valueOf(h), i })).filter((h) => h.account === name && !(h.qty < 0));
-    open(`<form data-form="moves" data-name="${esc(name)}"><h2>${esc(name)} 입금과 매매</h2><p class="small">적은 만큼 수량, 평균 단가, 현금이 바뀌고 매매 일지에도 남습니다.${orders.length ? ' 계산한 주문을 채워 두었으니 실제 체결된 수량과 단가로 고쳐 주세요.' : ''}</p>
-      <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric" value="${m?.amount || ''}"></label></div>
-      ${held.map((h) => { const o = orders.find((x) => (h.code ? x.code === h.code : x.name === h.name)); return `<div class="edit" data-move="${h.i}"><b>${esc(h.name || h.code)}</b> <small>지금 ${cnt(h.qty)}주</small><div class="grid"><label class="full">구분<select name="side"><option>매수</option><option ${o?.side === '매도' ? 'selected' : ''}>매도</option></select></label>
-        <label>수량<input name="qty" inputmode="decimal" value="${o ? o.qty : ''}"></label><label>단가(원)<input name="price" inputmode="decimal" value="${val(h.use)}"></label></div></div>`; }).join('')}
+    open(`<form data-form="moves" data-name="${esc(name)}"><h2>${esc(name)} 입금과 매매</h2><p class="small">적은 만큼 수량, 평균 단가, 현금이 바뀌고 매매 일지에도 남습니다.</p>
+      <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric" ></label></div>
+      ${held.map((h) => `<div class="edit" data-move="${h.i}"><b>${esc(h.name || h.code)}</b> <small>지금 ${cnt(h.qty)}주</small><div class="grid"><label class="full">구분<select name="side"><option>매수</option><option>매도</option></select></label>
+        <label>수량<input name="qty" inputmode="decimal"></label><label>단가(원)<input name="price" inputmode="decimal" value="${val(h.use)}"></label></div></div>`).join('')}
       <p class="small">새 종목은 계좌의 고치기에서 먼저 더해 주세요.</p>
       <label>매매 뒤 현금(원). 비워 두면 계산합니다<input name="cash" inputmode="numeric"></label>${foot('저장')}</form>`);
   }
@@ -682,17 +706,17 @@
     if (deposit) { add({ type: '입금', amount: deposit }); cash += deposit; }
     for (const el of $$('[data-move]', form)) {
       const g = new FormData(); $$('input,select', el).forEach((i) => g.append(i.name, i.value));
-      const h = holdings[+el.dataset.move], type = g.get('side'), qty = read(g, 'qty') || 0, price = read(g, 'price') || 0, had = +h.qty || 0, label = h.name || h.code;
+      const h = holdings[+el.dataset.move], type = g.get('side'), qty = read(g, 'qty') || 0, sum = g.has('amount') ? read(g, 'amount') || 0 : qty * (read(g, 'price') || 0), had = +h.qty || 0, label = h.name || h.code;
       if (!qty) continue;
-      if (!(price > 0)) throw new Error(`${label}의 단가를 적어 주세요.`);
+      if (!(sum > 0)) throw new Error(`${label}의 ${g.has('amount') ? '금액을' : '단가를'} 적어 주세요.`);
       if (type === '매도' && qty > had + 1e-6) throw new Error(`${label}은(는) ${cnt(had)}주만 있습니다.`);
-      if (type === '매수') { h.avg = +(((+h.avg || 0) * had + price * qty) / (had + qty)).toFixed(4); h.qty = +(had + qty).toFixed(6); cash -= qty * price; }
-      else { h.qty = +(had - qty).toFixed(6); cash += qty * price; }
-      add({ type, code: h.code, name: h.name, qty, price, amount: qty * price });
+      if (type === '매수') { h.avg = +(((+h.avg || 0) * had + sum) / (had + qty)).toFixed(4); h.qty = +(had + qty).toFixed(6); cash -= sum; }
+      else { h.qty = +(had - qty).toFixed(6); cash += sum; }
+      add({ type, code: h.code, name: h.name, qty, price: +(sum / qty).toFixed(4), amount: sum });
     }
     const told = read(f, 'cash');
     if (!trades.length && told === null) throw new Error('입금액이나 수량을 적어 주세요.');
-    if (told === null && cash < -0.5) throw new Error(`현금이 ${won(-cash)} 모자랍니다. 입금액과 단가를 확인하거나, 매매 뒤 현금을 직접 적어 주세요.`);
+    if (told === null && cash < -0.5) throw new Error(`현금이 ${won(-cash)} 모자랍니다. 입금액과 산 금액을 확인하거나, 매매 뒤 현금을 직접 적어 주세요.`);
     await save({ accounts: data.accounts.map((a) => (a.name === name ? { ...a, cash: told ?? Math.round(cash) } : a)), holdings, trades: [...data.trades, ...trades] });
     delete view.calc[name];
   }
@@ -861,7 +885,7 @@
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });
   forms.span = (f) => { const d = [f.from.value, f.to.value].sort(); if (!d[0]) return; [view.from, view.to] = d; render(); };
   document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form]?.(e.target); });
-  document.addEventListener('input', (e) => { if (e.target.name === 'code' && !e.target.readOnly) fillName(e.target); });
+  document.addEventListener('input', (e) => { if (e.target.name === 'code' && !e.target.readOnly) fillName(e.target); if (e.target.closest('form')?.querySelector('.fills')) fillSums(e.target.form, e.target); });
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.dataset.view) { view[t.dataset.view] = t.value; view.month = ''; view.limit = 60; render(); }

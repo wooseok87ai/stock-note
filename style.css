@@ -203,3 +203,5 @@ form.span button{min-height:44px}
 .orders button{background:var(--bg);border:1px solid var(--edge);color:var(--teal)}
 .orders button:first-child:not(:only-child){background:light-dark(#cfe8d3,#2b4a37)}
 .orders button:hover:not(:disabled){background:light-dark(#bfdfc5,#365b45)}
+.fills{list-style:none;margin:16px 0 14px;padding:0}.fills li{display:grid;grid-template-columns:minmax(0,1fr) 110px 160px;gap:4px 12px;align-items:end;border-top:1px solid var(--line);padding:12px 0}.fills p{margin:0;align-self:center;line-height:1.5}.fills p small{display:block}.fills input{text-align:right}
+@media(max-width:600px){.fills li{grid-template-columns:2fr 3fr}.fills p{grid-column:1/-1}}
