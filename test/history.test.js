@@ -51,3 +51,19 @@ test('추정한 과거는 계좌마다 실제 기록이 시작되기 전까지�
   const m = H.monthly([{ date: '2026-11-30', value: 1, guess: true }, { date: '2026-12-25', value: 2, guess: true }, { date: '2026-12-30', value: 3 }]);
   assert.deepEqual(m.map((x) => !!x.guess), [true, false]);
 });
+
+test('원금은 적어 둔 날에서 앞뒤로 되짚고, 적지 않은 계좌는 첫 금액에서 시작한다', () => {
+  const rows = [R('2026-01-02', 'a', 100), R('2026-02-06', 'a', 160), R('2026-02-06', 'b', 40), R('2026-03-06', 'a', 150), R('2026-03-06', 'b', 90)];
+  const moves = [F('2026-01-02', 'a', '입금', 90), F('2026-02-01', 'a', '입금', 50), F('2026-03-01', 'a', '출금', 30), F('2026-03-01', 'b', '입금', 30), F('2026-04-01', 'a', '입금', 1000)];
+  assert.deepEqual(H.points(rows, moves, ['a', 'b']).map((x) => x.base), [100, 190, 190]);
+  assert.deepEqual(H.points(rows, moves, ['a'], { a: { paid: 110, at: '2026-03-10' } }).map((x) => x.base), [90, 140, 110]);
+  assert.deepEqual(H.points(rows, moves, ['a'], { a: { paid: 90, at: '2026-01-31' } }).map((x) => x.base), [90, 140, 110]);
+});
+test('청약으로 나간 돈과 받은 주식은 원금에서 서로 지워진다', () => {
+  const moves = [F('2026-01-05', 'a', '출금', 500), F('2026-01-07', 'a', '입금', 480), { date: '2026-01-09', account: 'a', type: '입고', qty: 1, price: 20, amount: 0 }];
+  assert.deepEqual(H.points([R('2026-01-02', 'a', 1000), R('2026-01-09', 'a', 1030)], moves, ['a']).map((x) => [x.base, x.gain]), [[1000, null], [1000, 30]]);
+});
+test('점을 솎아도 원금이 남는다', () => {
+  const l = Array.from({ length: 200 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10), value: i, base: i * 2 })), t = require('../lib/curve.js').thin(l, false).list;
+  assert.ok(t.length < 30 && t.every((x) => x.base === x.value * 2));
+});

@@ -172,3 +172,8 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 .pension .track{margin-top:11px}.pension .track s{position:absolute;inset-block:-5px;border-radius:5px;background:light-dark(color-mix(in srgb,var(--s1) 20%,var(--bg)),color-mix(in srgb,var(--s1) 38%,var(--bg)))}.pension .track.off i{background:var(--s2)}
 .rows>li>.room{grid-column:1/-1;margin-top:9px;font-size:13px;text-align:left;white-space:normal}.room b{margin-left:8px;color:light-dark(#b8480f,#ff9b63);font-weight:600}
 .hint{color:light-dark(#b8480f,#ff9b63)}.hint:empty{display:none}
+/* 순자산과 원금 그래프: 두 선과 그 사이의 손익 */
+.hero{--put:#ffd58a;--win:#ff8a80b8;--loss:#6aa8ffb8}
+.hero .duo{list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 10px;padding:0;font-size:14px;color:var(--onsoft)}
+.duo b{color:var(--on);font-variant-numeric:tabular-nums}.duo i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle;background:#a6f7e2}
+.duo .put{background:var(--put)}.duo .win,.duo .loss{width:12px;height:12px;border-radius:3px;background:var(--win)}.duo .loss{background:var(--loss)}
