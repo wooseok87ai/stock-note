@@ -178,7 +178,7 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 .hero .seg{background:var(--field)}.hero .seg button,.hero .seg button:hover{background:none;color:var(--soft)}.hero .seg button[aria-pressed=true],.hero .seg button[aria-pressed=true]:hover{background:light-dark(#fff,#37463c);color:var(--ink)}
 .sums{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px 40px}.duo{display:flex;gap:28px;margin:0 0 4px}.duo dt{font-size:14px}.duo dd{font-size:19px;letter-spacing:-.02em;white-space:nowrap}.duo dd small{font-size:14px;font-weight:600}
 .duo i{display:inline-block;width:14px;height:2px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--put)}
-.hero .top{justify-content:space-between;margin:20px 0 12px}.about{border:0;margin-top:8px;padding:0}.about summary{font-size:14px;color:var(--soft)}.about p{margin:6px 0 0}
+.hero .top{justify-content:space-between;margin:20px 0 12px}
 @media(min-width:900px){.hero{padding:28px 30px 20px;border-radius:var(--r)}}
 @media(max-width:560px){.sums{gap:12px}.duo{gap:26px}.duo dd{font-size:17px;line-height:1.35}.duo dd small{display:block}}
 /* 옆 카드가 더 길면 그래프가 남는 높이를 채운다 */
