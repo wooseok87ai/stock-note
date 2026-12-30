@@ -718,13 +718,27 @@
   }
   function importPreview() {
     const { table, found, account: name, pairs } = pending, r = I.parse(table, found, pairs ? (x) => pairs.get(x) || '' : name), froms = new Map(data.accounts.map((a) => [a.name, a.autoFrom]));
-    const usable = r.trades.filter((t) => !froms.get(t.account) || t.date < froms.get(t.account)), fresh = L.onlyNew(data.trades, usable), s = r.skipped, days = fresh.map((t) => t.date).sort();
-    pending.fresh = fresh;
+    const usable = r.trades.filter((t) => !froms.get(t.account) || t.date < froms.get(t.account));
+    // 직접 적은 거래 가운데 파일에도 있는 것(이레 안의 같은 종목 매매, 같은 금액의 입출금)만 겹친 것으로 보고 바꿔 넣는다. 증권사 파일의 날짜는 결제일일 수 있다
+    const close = (x, y) => Math.abs(new Date(x) - new Date(y)) <= 7 * 864e5, twin = (t) => usable.some((x) => x.account === t.account && x.type === t.type && close(x.date, t.date) && (t.qty ? (t.code ? x.code === t.code : x.name === t.name) : Math.round(L.gross(x)) === Math.round(L.gross(t))));
+    const own = L.onlyNew(usable, data.trades).filter((t) => t.source === '직접' && twin(t)), swap = own.length > 0 && pending.swap !== false;
+    const rest = swap ? data.trades.filter((t) => !own.includes(t)) : data.trades, fresh = L.onlyNew(rest, usable), s = r.skipped, days = fresh.map((t) => t.date).sort();
+    // 계좌마다 수량, 현금, 원금도 맞출 수 있는지 본다
+    const fits = [...new Set(r.trades.map((t) => t.account))].filter((n) => !data.accounts.find((a) => a.name === n)?.autoAt).map((n) => {
+      const list = r.trades.filter((t) => t.account === n), full = L.closing(list, r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
+      const paid = full ? full.paid : list.reduce((v, t) => v + (t.type === '입금' ? L.gross(t) : t.type === '출금' ? -L.gross(t) : 0), 0), last = list.map((t) => t.date).sort().at(-1), had = habit(a).paid;
+      const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => h.code === x.code)?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => x.code === h.code)).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
+      return { n, full, paid, last, had, now, risky: now.length > 0 && mine.some((h) => h.qty > 0) };
+    }).filter((x) => x.full || x.paid > 0);
+    Object.assign(pending, { fresh, rest, fits });
+    const tick = (name, n, on, text) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(n)}" ${on ? 'checked' : ''}>${text}</label>`;
+    const extra = `${own.length ? `<label class="check"><input type="checkbox" data-swap ${swap ? 'checked' : ''}>직접 적은 거래 가운데 파일에도 있는 ${own.length}건을 파일의 거래로 바꾸기</label><details><summary>바꿀 거래 보기</summary><p class="small">${own.map((t) => `${dot(t.date)} ${esc(t.type)} ${esc(t.name || t.code)} ${t.qty ? cnt(t.qty) + '주' : won(L.gross(t))}`).join('<br>')}</p></details>` : ''}${fits.map((x) => `<h3>${esc(x.n)}</h3>${x.full ? `${tick('fit', x.n, !x.risky, `수량, 평균 단가, 현금을 파일(${dot(x.last)}까지)에 맞추기`)}${x.now.length ? `${x.risky ? '<p class="small">앱에 적은 것과 다릅니다. 파일이 맞을 때만 표시해 주세요.</p>' : ''}<table><tr><th>앱과 다른 것</th><th class="n">지금 앱</th><th class="n">파일</th></tr>${x.now.map(([n, a, b, f]) => `<tr><td>${esc(n)}</td><td class="n">${f(a)}</td><td class="n">${f(b)}</td></tr>`).join('')}</table>` : '<p class="small">지금 앱의 수량과 현금이 파일과 같습니다.</p>'}` : ''}
+      ${tick('principal', x.n, x.full && (!x.had || x.had === x.paid), `원금을 ${won(x.paid)}으로 적기${x.had && x.had !== x.paid ? ` (지금 앱은 ${won(x.had)})` : ''}`)}${x.full ? '' : '<p class="small">파일에 있는 입금의 합계입니다. 처음부터의 입금이 모두 들어 있을 때만 표시해 주세요.</p>'}`).join('')}`;
     const lines = [[r.trades.length - usable.length, '건은 iMac이 자동으로 읽는 기간이라 뺐습니다'], [s.other, '건은 넣을 계좌를 고르지 않아 뺐습니다'], [usable.length - fresh.length, '건은 이미 있어 뺐습니다'], [s.cancelled, '건은 취소나 정정이라 뺐습니다'], [s.foreign, '건은 원화가 아니라 뺐습니다'], [s.empty, '건은 수량이나 금액이 없어 뺐습니다'], [fresh.filter((t) => t.type === '기타').length, '건은 종류를 몰라 "기타"로 넣습니다'], [fresh.filter((t) => ['매수', '매도'].includes(t.type) && !(t.price > 0)).length, '건은 단가가 비어 있습니다']].filter((l) => l[0]);
     open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}${pairs ? '' : `, ${esc(name)}`}</p>` : ''}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
       <div class="wide"><table><tr><th>날짜</th><th>구분</th><th>종목</th><th class="n">수량</th><th class="n">단가</th><th class="n">비용</th></tr>${fresh.slice(-8).reverse().map((t) => `<tr><td class="num">${t.date.slice(2).replace(/-/g, '.')}</td><td>${t.type}</td><td>${esc(t.name || t.code)}</td><td class="n">${t.qty ? cnt(t.qty) : ''}</td><td class="n">${t.qty ? cnt(Math.round(t.price)) : won(t.amount)}</td><td class="n">${cnt(Math.round(t.fee + t.tax))}</td></tr>`).join('')}</table></div>
-      <details><summary>칸이 잘못 읽혔으면 고치기</summary><div class="grid">${Object.keys(I.LABELS).map((k) => `<label>${I.LABELS[k]}<select data-map="${k}"><option value="">없음</option>${found.header.map((h, i) => (h ? `<option value="${i}" ${found.map[k]?.[0] === i ? 'selected' : ''}>${esc(h)}</option>` : '')).join('')}</select></label>`).join('')}</div></details>
-      ${fresh.length ? foot(`${fresh.length}건 넣기`) : '<div class="row"><button type="button" data-do="close">닫기</button></div>'}</form>`);
+      ${extra}<details><summary>칸이 잘못 읽혔으면 고치기</summary><div class="grid">${Object.keys(I.LABELS).map((k) => `<label>${I.LABELS[k]}<select data-map="${k}"><option value="">없음</option>${found.header.map((h, i) => (h ? `<option value="${i}" ${found.map[k]?.[0] === i ? 'selected' : ''}>${esc(h)}</option>` : '')).join('')}</select></label>`).join('')}</div></details>
+      ${fresh.length || fits.length ? foot(fresh.length ? `${fresh.length}건 넣기` : '파일에 맞추기') : '<div class="row"><button type="button" data-do="close">닫기</button></div>'}</form>`);
   }
 
   function more() {
@@ -788,7 +802,16 @@
       takeBot(await api({ action: 'command', act: form.dataset.act })); botNext = Date.now() + 5000;
     }),
     account: (form) => run(form, () => saveAccount(form)), paid: (form) => run(form, () => savePaid(form)), trade: (form) => run(form, () => saveTrade(form)), moves: (form) => run(form, () => saveMoves(form)), calc: (form) => run(form, () => calculate(form), true), importRead: (form) => run(form, () => importRead(form), true),
-    importSave: (form) => run(form, async () => { await save({ trades: [...data.trades, ...pending.fresh.map((t) => ({ ...t, id: crypto.randomUUID(), source: '파일' }))] }); pending = null; }),
+    importSave: (form) => run(form, async () => {
+      const f = new FormData(form), fit = new Set(f.getAll('fit')), principal = new Set(f.getAll('principal')), of = new Map(pending.fits.map((x) => [x.n, x])), tables = { trades: [...pending.rest, ...pending.fresh.map((t) => ({ source: '파일', ...t, id: crypto.randomUUID() }))] };
+      if (fit.size || principal.size) tables.accounts = data.accounts.map((a) => ({ ...a, ...(fit.has(a.name) ? { cash: of.get(a.name).full.cash } : {}), ...(principal.has(a.name) ? { kind: habitText({ ...habit(a), paid: of.get(a.name).paid, paidAt: of.get(a.name).last }) } : {}) }));
+      if (fit.size) tables.holdings = [...data.holdings.filter((h) => !fit.has(h.account)), ...[...fit].flatMap((n) => {
+        const { full } = of.get(n), mine = data.holdings.filter((h) => h.account === n);
+        return [...mine.filter((h) => h.target > 0 && !full.positions.some((x) => x.code === h.code)).map((h) => ({ ...h, qty: 0, avg: 0 })),
+          ...full.positions.map((x) => { const old = mine.find((h) => h.code === x.code), quote = data.holdings.find((h) => h.code === x.code); return { target: null, manual: null, price: quote?.price ?? null, change: quote?.change ?? null, ...old, account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
+      })];
+      await save(tables); pending = null;
+    }),
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });
   document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form]?.(e.target); });
@@ -797,6 +820,7 @@
     const t = e.target;
     if (t.dataset.view) { view[t.dataset.view] = t.value; view.month = ''; view.limit = 60; render(); }
     if (t.dataset.type !== undefined) t.form.dataset.kind = t.value;
+    if (t.dataset.swap !== undefined) { pending.swap = t.checked; importPreview(); }
     if (t.dataset.pair !== undefined) { pending.pairs.set(t.dataset.pair, t.value); importPreview(); }
     if (t.dataset.map) { if (t.value === '') delete pending.found.map[t.dataset.map]; else pending.found.map[t.dataset.map] = [+t.value]; importPreview(); $('details', dialog).open = true; }
   });

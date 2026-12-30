@@ -69,3 +69,17 @@ test('계좌 칸이 있는 표는 계좌마다 나누어 읽고, 고르지 않�
   assert.equal(r.skipped.other, 1);
   assert.equal(I.parse(table, found, '한 계좌').trades.length, 3);
 });
+
+test('나무Max 거래내역은 끝까지 맞으면 수량, 현금, 원금까지 구한다', () => {
+  const L = require('../lib/ledger.js'), head = '거래일자\t종목한글명\t종목코드\t거래수량\t거래단가\t거래금액\t정산금액\t거래후예수금\t거래발생수수료\t세금합계\t적요코드한글약명\t실거래일자';
+  const lines = ['20250110\t삼성전자\t005930\t2\t120\t240\t238\t541\t1\t1\t코스피매도\t20250110', '20250110\t삼성전자\t005930\t0\t0\t4\t4\t303\t0\t0\tETF분배금입금\t20250110',
+    '20250103\t삼성전자\t005930\t7\t100\t700\t701\t299\t1\t0\t코스피매수\t20250103', '20250102\t\t\t0\t0\t1000\t1000\t1000\t0\t0\t이체입금\t20250102'];
+  const read = (l) => { const t = I.fromText([head, ...l].join('\n')); return I.parse(t, I.detect(t), '가'); };
+  for (const l of [lines, [...lines].reverse()]) {
+    const r = read(l);
+    assert.deepEqual(r.trades.map((t) => t.type), ['입금', '매수', '배당', '매도']);
+    assert.deepEqual(L.closing(r.trades, r.balances.가), { positions: [{ code: '005930', name: '삼성전자', qty: 5, avg: 100.14 }], cash: 541, paid: 1000, last: '2025-01-10' });
+  }
+  const cut = read(lines.slice(0, 3));      // 앞부분이 빠진 파일
+  assert.equal(L.closing(cut.trades, cut.balances.가), null);
+});
