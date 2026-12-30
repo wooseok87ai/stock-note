@@ -65,7 +65,11 @@ def test_a_split_after_everything_was_sold_is_undone():
     usd = dict(cur_cd="USD")
     got = past.replay([stock("외화증권매수", "2026-01-06", 10, 1.0, "US1", **usd), stock("외화증권매도", "2026-02-06", 10, 1.1, "US1", **usd)], n.num, n.day, n.won, {"2026-01-06": 0})
     book, cuts, rates = {"US1": {"2026-01-06": 20.0, "2026-02-06": 22.0}}, {"US1": [("2026-05-01", 1 / 20)]}, {"USD": {"2026-01-06": 1000.0}}
-    assert round(past.worth(got, ["2026-01-06"], book, rates, cuts)[0]["value"]) == 10000 and past.odd(got, book, cuts) == 0 and past.odd(got, book, {}) == 1
+    assert round(past.worth(got, ["2026-01-06"], book, rates, cuts)[0]["value"]) == 10000
     # 가진 채로 병합된 것은 거래 기록의 비율을 쓰고 두 번 되돌리지 않는다
     got["splits"] = [("2026-05-04", "US1", "US1", 1 / 20)]
     assert round(past.worth(got, ["2026-01-06"], book, rates, cuts)[0]["value"]) == 10000
+    # 시세 쪽이 병합을 잘못 반영해 거래한 가격과 크게 다르면 거래한 가격에 맞춘다
+    got["splits"], book = [], {"US1": {"2026-01-06": 1.0, "2026-01-20": 1.2, "2026-02-06": 1.1}}
+    w = past.worth(got, ["2026-01-20"], book, {"USD": {"2026-01-20": 1000.0}}, cuts)[0]
+    assert round(w["value"]) == 12000 and w["moved"] == ["US1"]

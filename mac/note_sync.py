@@ -535,7 +535,7 @@ def estimate(a: dict, today: date) -> list[list]:
     out = past.worth(got, past.fridays(first, today.isoformat()), books, rates, cuts)
     net = num(next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), {}).get("nas_amt"))
     print(f"{a['name']}: 과거 순자산 추정 {len(out)}개 ({first}부터)" + (f", 오늘 추정은 증권사 순자산보다 {(out[-1]['value'] / net - 1) * 100:+.2f}%" if net else "")
-          + f", 종가를 못 찾은 종목 {sum(not b for b in books.values())}/{len(books)}개, 거래 가격과 종가가 크게 다른 종목 {past.odd(got, books, cuts)}개, 거래 가격으로 대신한 비율은 많아야 {max(x['guess'] for x in out) * 100:.1f}%")
+          + f", 종가를 못 찾은 종목 {sum(not b for b in books.values())}/{len(books)}개, 시세를 거래 가격에 맞춘 종목 {len({k for x in out for k in x["moved"]})}개, 거래 가격으로 대신한 비율은 많아야 {max(x['guess'] for x in out) * 100:.1f}%")
     return [[x["date"][2:].replace("-", ""), round(x["value"])] for x in out]
 
 

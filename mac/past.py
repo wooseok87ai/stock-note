@@ -76,7 +76,7 @@ def replay(rows: list[dict], num, day, won, ends: dict[str, float] | None = None
             if "신용" not in text:
                 checks["qty"][abs(qty[k] - num(r.get("trd_af_bnc_qty"))) < 0.001] += 1
             if price:
-                trades.setdefault(k, []).append((when, price))
+                trades.setdefault(k, []).append((when, price, not re.search("액면|병합|분할|입고|출고", text)))
         if home and not first and moved is not None and "신용" not in text:
             checks["cash"][abs(abs(moved) - m) <= cost + paid + 2] += 1
         first = first and not home
@@ -184,41 +184,47 @@ def undo(cuts: list, dates: list[str], d: str) -> float:
     return out
 
 
-def odd(got: dict, books: dict[str, dict], cuts: dict[str, list]) -> int:
-    """거래한 가격이 그 무렵 종가와 크게 달라(0.6배 밑이나 1.7배 위) 시세를 의심해야 하는 종목 수."""
-    bad = 0
-    for k, trades in got["trades"].items():
-        hit = 0
-        for d, price in trades:
-            last, ratio, dates = chain(got, k, d)
-            keys = sorted(books.get(last, {}))
-            p = near(books.get(last, {}), keys, d)
-            hit += p is not None and not 0.6 < price / (p * ratio * undo(cuts.get(last, []), dates, d)) < 1.7
-        bad += hit > 0
-    return bad
+def close_at(got: dict, books: dict, cuts: dict, keys: dict, k: str, d: str) -> float | None:
+    """d에 가진 종목 k 1주(그때의 주식 수 기준)의 종가."""
+    last, ratio, dates = chain(got, k, d)
+    p = near(books.get(last, {}), keys.get(last, []), d)
+    return None if p is None else p * ratio * undo(cuts.get(last, []), dates, d)
+
+
+def drift(got: dict, books: dict, cuts: dict, keys: dict, k: str, d: str) -> float:
+    """가장 최근에 사고판 가격이 그날 종가와 크게 다르면(0.6배 밑이나 1.7배 위) 그 비율, 아니면 1. 시세 쪽이 나중의 병합을 잘못 반영한 것이라 거래한 가격에 맞춘다."""
+    done = [(at, x) for at, x, real in got["trades"].get(k, []) if real and at <= d]
+    if not done:
+        return 1.0
+    p = close_at(got, books, cuts, keys, k, done[-1][0])
+    r = done[-1][1] / p if p else 1.0
+    return 1.0 if 0.6 < r < 1.7 else r
 
 
 def worth(got: dict, when: list[str], books: dict[str, dict], rates: dict[str, dict], cuts: dict[str, list] | None = None) -> list[dict]:
-    """날짜마다의 순자산. guess는 종가를 몰라 거래한 가격으로 대신한 금액의 비율."""
+    """날짜마다의 순자산. guess는 종가를 몰라 거래한 가격으로 대신한 금액의 비율, moved는 거래한 가격에 맞춰 시세를 고친 종목들."""
     keys, names, out = {k: sorted(v) for k, v in books.items()}, [d for d, _ in got["days"]], []
+    cuts = cuts or {}
     fxkeys = {c: sorted(v) for c, v in rates.items()}
     for d in when:
         i = bisect.bisect_right(names, d) - 1
         if i < 0:
             continue
-        s, stock, guess, bad = got["days"][i][1], 0.0, 0.0, 0
+        s, stock, guess, bad, moved = got["days"][i][1], 0.0, 0.0, 0, []
         for k, q in s["qty"].items():
-            last, ratio, dates = chain(got, k, d)
-            ratio *= undo((cuts or {}).get(last, []), dates, d)
-            p = near(books.get(last, {}), keys.get(last, []), d)
+            p = close_at(got, books, cuts, keys, k, d)
             foreign = not re.fullmatch(r"[0-9][0-9A-Z]{5}|M\d{8}", k)
             rate = near(rates.get("USD", {}), fxkeys.get("USD", []), d) if foreign else 1
-            if p is None:
-                past = [x for at, x in got["trades"].get(k, []) if at <= d]
-                p, ratio = (past[-1] if past else 0), 1.0
+            if p is not None:
+                r = drift(got, books, cuts, keys, k, d)
+                p *= r
+                moved += [k] if r != 1 else []
+            else:
+                past = [x for at, x, _ in got["trades"].get(k, []) if at <= d]
+                p = past[-1] if past else 0
                 guess += q * p * (rate or 0)
             bad += q < -1e-6
-            stock += q * ratio * p * (rate or 0)
+            stock += q * p * (rate or 0)
         money = sum(v * (near(rates.get(c, {}), fxkeys.get(c, []), d) or 0) for c, v in s["fx"].items())
-        out.append({"date": d, "value": s["cash"] + s["note"] + stock + money - s["loan"], "guess": guess / stock if stock else 0, "bad": bad})
+        out.append({"date": d, "value": s["cash"] + s["note"] + stock + money - s["loan"], "guess": guess / stock if stock else 0, "bad": bad, "moved": moved})
     return out
