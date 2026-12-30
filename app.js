@@ -269,6 +269,13 @@
   const pc = matchMedia('(min-width:1000px)'); pc.addEventListener('change', () => { if (data && !dialog.open) render(); });
   const table = (heads, rows) => `<div class="wide"><table class="pc"><thead><tr>${heads.map((h) => `<th${h[0] === '#' ? ' class="n"' : ''}>${h.replace('#', '')}</th>`).join('')}</tr></thead><tbody>${rows.map(([cells, attr = '']) => `<tr ${attr}>${cells.map((c, i) => { const [t, k = ''] = Array.isArray(c) ? c : [c]; return `<td class="${heads[i][0] === '#' ? 'n num ' : ''}${k}">${t}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
   const fig = (t, v, s = '', c = '') => `<div><dt>${t}</dt><dd class="num ${c}">${v}${s ? `<small>${s}</small>` : ''}</dd></div>`;
+  const spanPick = () => seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span), spanStart = () => (view.span ? new Date(Date.parse(today()) - view.span * 864e5).toISOString().slice(0, 10) : '');
+  // 계좌 탭의 순자산과 원금 판. 모든 계좌와 한 계좌가 같은 모양이다
+  function worthCard(id, list, name, title, total, day) {
+    const all = assetPoints(list, true), thin = Curve.thin(all.filter((p) => p.date >= spanStart()), false), l = thin.list;
+    return `<div class="hero"><div class="sums"><div><p>${title}</p><p class="big num">${won(total)}</p><p>오늘 <b class="${tone(day)}">${sign(day)}</b></p></div>${all.length > 1 ? worthKey(all.at(-1)) : ''}</div>
+      ${all.length > 1 ? `<div class="top">${spanPick()}</div>` : ''}${l.length > 1 ? worthChart(id, l, name) + chartNote(l, thin.unit, true) : `<p style="padding:20px 0 12px">${all.length > 1 ? '이 기간의 기록이 아직 없습니다.' : data.history ? '순자산은 날마다 쌓입니다. 기록이 이틀 이상이면 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.'}</p>`}</div>`;
+  }
   const seg = (k, opts, now) => `<div class="seg" role="group">${opts.map(([v, t]) => `<button data-do="set" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(now)}">${t}</button>`).join('')}</div>`;
   const yearPick = () => `<label class="year"><span>기간</span><select data-view="year"><option value="">전체 기간</option>${[...new Set([today().slice(0, 4), ...yearsOf()])].map((y) => `<option value="${y}" ${y === view.year ? 'selected' : ''}>${y}년</option>`).join('')}</select></label>`;
   const shares = (list, total) => `<ul class="rows">${list.map(([n, v, s]) => `<li><b>${esc(n)}</b><b class="num">${won(v)}</b><small>${s || ''}</small><small class="num">${total > 0 ? (v / total * 100).toFixed(1) : '0.0'}%</small><div class="track"><i style="width:${total > 0 ? Math.min(100, Math.max(0, v / total * 100)).toFixed(1) : 0}%"></i></div></li>`).join('')}</ul>`;
@@ -295,8 +302,9 @@
   const plot = (W, H, label, body) => `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" tabindex="0" aria-label="${esc(label)}. 좌우 화살표로 옮깁니다.">${body}</svg><div class="tip" hidden></div>`;
   const lines = (s, Y, W, R, line, base) => s.ticks.map((v) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:${v ? line : base}"/><text class="axis" x="${W - R + 8}" y="${Y(v) + 4}">${short(v)}</text>`).join('');
   // 날짜 간격대로 놓은 곡선. 점마다 base(원금)가 있으면 선을 하나 더 긋고 두 선 사이를 옅게 채운다. 곡선은 기록한 점을 모두 지나고, 두 점 사이에서 그 값들을 넘지 않는다. list: [{date, value}]
+  const tall = (box, h) => { box.style.minHeight = `${h}px`; return Math.max(h, Math.min(h * 1.8, box.clientHeight)); };
   function lineChart(box, list, label, text, zero) {
-    const W = Math.max(280, box.clientWidth), H = W > 1000 ? 320 : W > 600 ? 280 : 220, R = 62, B = 26, T = 10, time = (d) => Date.parse(d), two = list.every((x) => Number.isFinite(x.base)), v = list.flatMap((x) => (two ? [x.value, x.base] : [x.value])), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1;
+    const W = Math.max(280, box.clientWidth), H = tall(box, W > 1000 ? 320 : W > 600 ? 280 : 220), R = 62, B = 26, T = 10, time = (d) => Date.parse(d), two = list.every((x) => Number.isFinite(x.base)), v = list.flatMap((x) => (two ? [x.value, x.base] : [x.value])), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1;
     const s = scale(zero ? Math.min(0, lo) : lo < 0 ? lo - pad : Math.max(0, lo - pad), zero ? Math.max(0, hi) : hi + pad * 0.3), from = time(list[0].date), wide = time(list.at(-1).date) - from || 1, X = (d) => 5 + (time(d) - from) / wide * (W - R - 10), Y = (n) => T + (s.max - n) / (s.max - s.min) * (H - T - B);
     const id = `cut${box.id}`;
     const path = Curve.path(list.map((x) => [X(x.date), Y(x.value)])), end = list.at(-1), floor = Y(Math.max(s.min, 0));
@@ -346,7 +354,7 @@
     const list = picked().map(account), sum = (k) => add(list, (x) => x[k]), total = sum('total'), debt = sum('debt'), cash = sum('cash'), missing = sum('missing'), l = rowsAll(), p = profit(l), gain = sum('gain');
     const pts = assetPoints(), ready = pts.length > 1, prev = pts.filter((x) => x.date.slice(0, 7) < today().slice(0, 7)).at(-1), mode = view.hero || (ready ? 'asset' : 'profit'), first = l.at(-1)?.date;
     const live = list.flatMap((x) => x.live).filter((h) => h.value !== null), kinds = group(live, kindOf, (h) => h.value); if (cash > 0) kinds.push(['원화 현금', cash]);
-    const start = view.span ? new Date(Date.parse(today()) - view.span * 864e5).toISOString().slice(0, 10) : '', grown = L.growth(l).map((x) => ({ date: x.date, value: x.total, day: x.day }));
+    const start = spanStart(), grown = L.growth(l).map((x) => ({ date: x.date, value: x.total, day: x.day }));
     // 기간을 자르면 그 앞까지 쌓인 금액에서 시작한다
     const cut = grown.filter((x) => x.date >= start), before = grown.filter((x) => x.date < start).at(-1), line = [...(before ? [{ ...before, date: start, day: 0 }] : []), ...cut]; if (line.length && line.at(-1).date < today()) line.push({ ...line.at(-1), date: today(), day: 0 });
     const assets = assetPoints(picked(), true).filter((x) => x.date >= start), thin = Curve.thin(mode === 'asset' ? assets : line, mode === 'profit'), shown = thin.list;
@@ -356,7 +364,7 @@
     const places = view.account ? '' : `<section><h2>계좌별 순자산</h2>${shares(list.map((x) => [x.a.name, x.total, `오늘 <span class="${tone(x.today)}">${sign(x.today)}</span>`]).sort((a, b) => b[1] - a[1]), total)}</section>`;
     const check = `<section><h2>이번 달 확인할 것</h2><div id="todo">${todo()}</div></section>`;
     return `<div class="lead-row"><div class="hero"><div class="sums"><div><p>순자산${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total)}</p><p>오늘 <b class="${tone(sum('today'))}">${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p></div>${ready ? worthKey(pts.at(-1)) : ''}</div>
-      <div class="top">${seg('hero', [['asset', '순자산과 원금'], ['profit', '누적 확정 손익']], mode)}${seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span)}</div>${graph}</div>${pc.matches ? check : ''}</div>
+      <div class="top">${seg('hero', [['asset', '순자산과 원금'], ['profit', '누적 확정 손익']], mode)}${spanPick()}</div>${graph}</div>${pc.matches ? check : ''}</div>
       ${missing ? noPrice(list) : ''}
       <dl class="figs">${fig('총 손익', sign(p.total + gain), first ? `${dot(first.slice(0, 7))}부터의 기록` : '', tone(p.total + gain))}${fig('판 손익', sign(p.pnl), p.unknown ? `산 기록이 모자란 ${p.unknown}건 제외` : '수수료와 세금 뺀 값', tone(p.pnl))}${fig('받은 배당금', won(p.dividend), Math.round(p.interest) ? `이자 ${sign(p.interest)} 별도` : '세금 뺀 값')}${fig('안 판 종목 손익', sign(gain), sum('cost') ? pct(gain / sum('cost')) : '', tone(gain))}</dl>
       <div class="cols">${pc.matches ? '' : check}<section><h2>자산 구성</h2>${kinds.length ? ring(kinds, add(kinds, (k) => k[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}<p class="small" style="margin-bottom:0">종목 이름을 보고 나눈 것입니다.</p></section>
@@ -440,21 +448,20 @@
     if (one) return accountPage(one);
     const make = '<button data-do="editAccount" data-name="">계좌 만들기</button>';
     if (!data.accounts.length) return `<section><h2>계좌가 아직 없습니다</h2><p>iMac이 읽는 계좌는 저절로 생깁니다. 연금처럼 직접 적는 계좌는 여기서 만들어 주세요.</p>${make}</section>`;
-    const list = data.accounts.map(account).sort((a, b) => b.total - a.total), total = add(list, (x) => x.total), day = add(list, (x) => x.today), es = list.map((x) => [x, earned(x.a)]), ok = es.map((x) => x[1]).filter((e) => e && !e.missing), put = add(ok, (e) => e.put), gain = add(ok, (e) => e.gain);
+    const list = data.accounts.map(account).sort((a, b) => b.total - a.total), total = add(list, (x) => x.total), day = add(list, (x) => x.today), es = list.map((x) => [x, earned(x.a)]);
     const go = (a) => `data-do="pickAccount" data-name="${esc(a.name)}"`;
-    return `<dl class="figs three">${fig('모든 계좌 순자산', won(total), `${list.length}개`)}${fig('오늘', sign(day), '', tone(day))}${fig('누적 수익', ok.length ? sign(gain) : '-', ok.length ? `${put > 0 ? pct(gain / put) + ', ' : ''}원금을 아는 계좌 ${ok.length}개` : '원금을 적으면 나옵니다', ok.length ? tone(gain) : '')}</dl>
+    return `<div class="alone">${worthCard('worth', data.accounts, '모든 계좌', `모든 계좌 순자산${add(list, (x) => x.debt) ? ' (빌린 돈을 뺀 금액)' : ''}`, total, day)}</div>
       <section><div class="bar"><h2>계좌별로 보기</h2>${make}</div>
       ${pc.matches ? table(['계좌', '종류', '#순자산', '#비중', '#오늘', '#원금', '#누적 수익', '#수익률', '자료'], es.map(([x, e]) => [[`<button class="text" ${go(x.a)}>${esc(x.a.name)}</button>`, esc(habit(x.a).type), `<b>${won(x.total)}</b>`, total > 0 ? (x.total / total * 100).toFixed(1) + '%' : '', [sign(x.today), tone(x.today)], e ? won(e.put) : `<button class="text add" data-do="editPaid" data-name="${esc(x.a.name)}">원금 적기</button>`, e && !e.missing ? [sign(e.gain), tone(e.gain)] : '', e && !e.missing && e.rate !== null ? [pct(e.rate), tone(e.gain)] : '', [origin(x.a), 'note']], go(x.a)]))
         : `<ul class="list">${es.map(([x, e]) => `<li><button class="item" ${go(x.a)}><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small class="num">${e ? `원금 ${won(e.put)}` : '원금 적지 않음'}<br>오늘 <span class="${tone(x.today)}">${sign(x.today)}</span></small><small class="num ${e && !e.missing ? tone(e.gain) : ''}">${e && !e.missing ? `${sign(e.gain)}${e.rate === null ? '' : `<br>${pct(e.rate)}`}` : ''}</small></button></li>`).join('')}</ul>`}
       <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([, e]) => e?.auto))}</p></section>`;
   }
   function accountPage(a) {
-    const x = account(a), e = earned(a), h = holding([x]), pts = assetPoints([a], true), thin = Curve.thin(pts, false), l = rowsAll(), n = esc(a.name);
+    const x = account(a), e = earned(a), h = holding([x]), l = rowsAll(), n = esc(a.name);
     const parts = [...h.own.filter((y) => y.value !== null).map((y) => [y.name || y.code, y.value]), ...x.live.filter((y) => coin(y) && y.value !== null).map((y) => [y.name, y.value]), ...(x.cash > 0 ? [['원화 현금', x.cash]] : [])].sort((p, q) => q[1] - p[1]);
     return `<div class="bar"><button data-do="pickAccount" data-name="">모든 계좌 보기</button><div class="row"><button data-do="editPaid" data-name="${n}">${e && !e.auto ? '원금 고치기' : '원금 적기'}</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${n}" data-fill="">입금과 매매 적기</button>`}<button data-do="editAccount" data-name="${n}">계좌 고치기</button></div></div>
-      <div class="lead-row"><div class="hero"><div class="sums"><div><p>${n} 순자산${x.debt ? ' (빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(x.total)}</p><p>오늘 <b class="${tone(x.today)}">${sign(x.today)}</b></p></div>${pts.length > 1 ? worthKey(pts.at(-1)) : ''}</div>
-        ${pts.length > 1 ? worthChart('worth', thin.list, a.name) + chartNote(thin.list, thin.unit, true) : `<p style="padding:20px 0 12px">${data.history ? '순자산은 날마다 쌓입니다. 기록이 이틀 이상이면 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.'}</p>`}</div>
-        <section><h2>비중</h2>${parts.length ? shares(parts.slice(0, 7).concat(parts.length > 7 ? [[`나머지 ${parts.length - 7}개`, add(parts.slice(7), (p) => p[1])]] : []), add(parts, (p) => p[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}${x.debt ? '<p class="small">빌린 돈을 빼기 전 금액에서 차지하는 몫입니다.</p>' : ''}</section></div>
+      <div class="lead-row">${worthCard('worth', [a], a.name, `${n} 순자산${x.debt ? ' (빌린 돈을 뺀 금액)' : ''}`, x.total, x.today)}
+        <section><h2>비중</h2>${parts.length ? shares(parts.slice(0, 5).concat(parts.length > 5 ? [[`나머지 ${parts.length - 5}개`, add(parts.slice(5), (p) => p[1])]] : []), add(parts, (p) => p[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}${x.debt ? '<p class="small">빌린 돈을 빼기 전 금액에서 차지하는 몫입니다.</p>' : ''}</section></div>
       ${x.missing ? noPrice([x]) : ''}
       <dl class="figs">${e && !e.missing ? fig('누적 수익', sign(e.gain), `${e.rate === null ? '' : pct(e.rate) + ', '}원금 ${won(e.put)}`, tone(e.gain)) : fig('누적 수익', '-', e ? '가격을 모르는 종목이 있습니다' : '원금을 적으면 나옵니다')}${fig('안 판 종목 손익', sign(h.gain), h.cost ? pct(h.gain / h.cost) : '', tone(h.gain))}${fig(x.live.some(coin) ? '원화 현금' : '현금', won(x.cash))}${fig('빌린 돈', x.debt ? won(x.debt) : '없음')}</dl>
       ${h.html}
