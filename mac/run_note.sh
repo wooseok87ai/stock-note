@@ -11,7 +11,7 @@ if [ ! -x "$PY" ]; then
 fi
 # 다운로드 폴더의 파일은 자동 실행 때 Mac이 막을 수 있어 StockData 안에 복사해 쓴다.
 mkdir -p "$APP"
-cp "$HERE/note_sync.py" "$APP/"
+cp "$HERE/note_sync.py" "$HERE/past.py" "$APP/"
 cd "$HOME_DIR"
 if [ $# -gt 0 ]; then exec "$PY" "$APP/note_sync.py" "$@"; fi
 RESULT=0
