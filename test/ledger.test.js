@@ -63,3 +63,10 @@ test('입출금은 계좌 사이 이동과 청약금을 따로 센다', () => {
   const f = L.flows([t('입금', '이체입금', 100), t('출금', '은행이체출금', 30), t('출금', '대체출금', 50), t('입금', '공모주환불금', 9), t('입금', '', 7), t('매수', '삼성전자', 5)]);
   assert.deepEqual([f.cash, f.moved, f.offer, f.list.length], [{ in: 107, out: 30 }, { in: 0, out: 50 }, { in: 9, out: 0 }, 5]);
 });
+
+test('신용으로 사고판 것은 표시만 따로 두고 같은 종목으로 계산한다', () => {
+  const lent = (t) => ({ ...t, code: '005930', name: '삼성전자 (신용)' }), own = (t) => ({ ...t, code: '005930', name: '삼성전자' });
+  const { rows, positions } = L.build([lent(T('2026-01-02', '매수', 2, 100)), own(T('2026-01-03', '매수', 2, 200)), lent(T('2026-01-04', '매도', 1, 180))]);
+  assert.deepEqual(rows.map((r) => [r.name, !!r.credit]), [['삼성전자', true], ['삼성전자', false], ['삼성전자', true]]);
+  assert.deepEqual([rows[2].pnl, positions.length, positions[0].name], [30, 1, '삼성전자']);
+});
