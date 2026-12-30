@@ -345,7 +345,9 @@
     };
     const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); };
     const move = (e) => { const x = e.clientX - svg.getBoundingClientRect().left; let near = 0; xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[near] - x)) near = i; }); show(near); };
-    svg.onpointermove = svg.onpointerdown = move; svg.onpointerleave = hide; svg.onblur = hide;
+    svg.onpointermove = move; svg.onpointerdown = (e) => { move(e); if (e.pointerType === 'touch') svg.focus({ preventScroll: true }); }; svg.onblur = hide;
+    // 손가락은 떼어도 값을 남겨 두고, 다른 곳을 누르면 지운다. 길게 눌러도 휴대폰의 글자 선택이나 검색이 뜨지 않게 한다
+    svg.onpointerleave = (e) => { if (e.pointerType !== 'touch') hide(); }; svg.oncontextmenu = (e) => e.preventDefault();
     svg.onkeydown = (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(tip.hidden ? at : at + d); } };
   }
   const short = (v) => (Math.abs(v) >= 1e8 ? +(v / 1e8).toFixed(2) + '억' : Math.abs(v) >= 1e4 ? Math.round(v / 1e4).toLocaleString('ko-KR') + '만' : v.toLocaleString('ko-KR'));

@@ -187,3 +187,5 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 /* 외화 현금이 있는 계좌는 칸이 다섯 개 이상 */
 @media(min-width:1240px){.figs.many{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.figs.many dd{font-size:24px}}
 .figs.many dd small{white-space:normal}
+/* 그래프를 길게 눌러도 글자가 선택되지 않는다 */
+figure,figure *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
