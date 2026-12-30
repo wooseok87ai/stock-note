@@ -172,8 +172,12 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 .pension .track{margin-top:11px}.pension .track s{position:absolute;inset-block:-5px;border-radius:5px;background:light-dark(color-mix(in srgb,var(--s1) 20%,var(--bg)),color-mix(in srgb,var(--s1) 38%,var(--bg)))}.pension .track.off i{background:var(--s2)}
 .rows>li>.room{grid-column:1/-1;margin-top:9px;font-size:13px;text-align:left;white-space:normal}.room b{margin-left:8px;color:light-dark(#b8480f,#ff9b63);font-weight:600}
 .hint{color:light-dark(#b8480f,#ff9b63)}.hint:empty{display:none}
-/* 순자산과 원금 그래프: 두 선과 그 사이의 손익 */
-.hero{--put:#ffd58a;--win:#ff8a80b8;--loss:#6aa8ffb8}
-.hero .duo{list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 10px;padding:0;font-size:14px;color:var(--onsoft)}
-.duo b{color:var(--on);font-variant-numeric:tabular-nums}.duo i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle;background:#a6f7e2}
-.duo .put{background:var(--put)}.duo .win,.duo .loss{width:12px;height:12px;border-radius:3px;background:var(--win)}.duo .loss{background:var(--loss)}
+/* 순자산과 원금: 흰 카드 위의 두 선 */
+.hero{background:var(--bg);color:var(--ink);border-radius:var(--r);margin:0;padding:22px 20px 18px;--put:light-dark(#81908e,#93a1a0);--win:color-mix(in srgb,var(--s1) 13%,transparent);--loss:light-dark(#5d6a6a1a,#98a9a81f)}
+.hero p{color:var(--soft)}.hero p b,.hero .big{color:var(--ink)}.hero p b.up{color:var(--up)}.hero p b.down{color:var(--down)}.hero .axis{fill:var(--soft)}.hero .tip{background:var(--ink);color:var(--bg)}
+.hero .seg{background:var(--field)}.hero .seg button,.hero .seg button:hover{background:none;color:var(--soft)}.hero .seg button[aria-pressed=true],.hero .seg button[aria-pressed=true]:hover{background:light-dark(#fff,#33403f);color:var(--ink)}
+.sums{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px 40px}.duo{display:flex;gap:28px;margin:0 0 4px}.duo dt{font-size:14px}.duo dd{font-size:19px;letter-spacing:-.02em;white-space:nowrap}.duo dd small{font-size:14px;font-weight:600}
+.duo i{display:inline-block;width:14px;height:2px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--put)}
+.hero .top{justify-content:space-between;margin:20px 0 12px}.about{border:0;margin-top:8px;padding:0}.about summary{font-size:14px;color:var(--soft)}.about p{margin:6px 0 0}
+@media(min-width:900px){.hero{padding:28px 30px 20px;border-radius:var(--r)}}
+@media(max-width:560px){.sums{gap:12px}.duo{gap:26px}.duo dd{font-size:17px;line-height:1.35}.duo dd small{display:block}}
