@@ -256,13 +256,13 @@
   function chartNote(l, unit, two) {
     const real = l.find((x) => !x.guess), paid = onlyPaid(picked()), names = (x) => x.map(esc).join(', '), no = picked().filter((a) => !data.paper?.past?.[a.name]?.length && !paid.includes(a.name)).map((a) => a.name), auto = picked().filter((a) => !(habit(a).paid > 0 && habit(a).paidAt)).map((a) => a.name), guess = two && l[0]?.guess;
     const out = [unit && `${unit} 마지막 값을 이은 곡선이라, 그 사이에 오르내린 것은 나오지 않습니다.`,
-      guess && `${dot(real.date)} 앞은 거래 기록과 그날 시세로 되짚은 추정입니다.`, guess && paid.length && `${names(paid)}의 과거는 매매를 되짚을 수 없어 그때까지 넣은 원금으로만 넣었습니다. 그동안의 손익은 ${dot(real.date)}에 한꺼번에 나타납니다.`, guess && no.length && `${names(no)}의 과거는 되짚을 수 없어 기록이 시작된 날부터 들어갑니다.`,
+      guess && `${real ? `${dot(real.date)} 앞은` : '이 기간은 모두'} 거래 기록과 그날 시세로 되짚은 추정입니다.`, guess && paid.length && `${names(paid)}의 과거는 매매를 되짚을 수 없어 그때까지 넣은 원금으로만 넣었습니다.${real ? ` 그동안의 손익은 ${dot(real.date)}에 한꺼번에 나타납니다.` : ''}`, guess && no.length && `${names(no)}의 과거는 되짚을 수 없어 기록이 시작된 날부터 들어갑니다.`,
       two && '손익은 순자산에서 원금을 뺀 금액입니다. 원금은 넣은 돈에서 찾은 돈을 뺀 것이고, 계좌끼리 옮긴 돈은 더하지 않습니다.', two && auto.length && `${names(auto)}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.`].filter(Boolean);
     return out.length ? `<details class="about"><summary>그래프 설명</summary>${out.map((x) => `<p class="small">${x}</p>`).join('')}</details>` : '';
   }
   const worthTip = (x) => { const g = x.value - x.base; return `${dot(x.date)}${x.guess ? ' 추정' : ''}<br>순자산 <b>${won(x.value)}</b><br>원금 <b>${won(x.base)}</b><br>손익 <b>${sign(g)}${x.base > 0 ? ` (${pct(g / x.base)})` : ''}</b>`; };
   const worthKey = (x) => { const g = x.value - x.base; return `<dl class="duo"><div><dt><i></i>원금</dt><dd class="num">${won(x.base)}</dd></div><div><dt>손익</dt><dd class="num ${tone(g)}">${sign(g)}${x.base > 0 ? ` <small class="${tone(g)}">${pct(g / x.base)}</small>` : ''}</dd></div></dl>`; };
-  const worthChart = (id, list, name) => chart(id, (b) => lineChart(b, list, `${name} 순자산과 원금 추이, 지금 순자산 ${won(list.at(-1).value)}, 원금 ${won(list.at(-1).base)}`, worthTip));
+  const worthChart = (id, list, name) => chart(id, (b) => lineChart(b, list, `${name} 순자산과 원금 추이, 끝 날 순자산 ${won(list.at(-1).value)}, 원금 ${won(list.at(-1).base)}`, worthTip));
 
   /* ---------- 공통 조각 ---------- */
   // 넓은 화면에서는 목록 대신 표로 보여 준다. heads: 제목 앞에 #이 있으면 숫자 칸
@@ -271,12 +271,25 @@
   // 외화 현금 한 칸. 외화 금액을 크게, 원화로 바꾼 금액과 환율을 작게
   const coinFig = (h) => fig(`${esc(coin(h))} 현금`, `${(+h.qty || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${esc(coin(h))}`, h.value === null ? '환율을 모릅니다' : `${won(h.value)}, 1${esc(coin(h))}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원`);
   const fig = (t, v, s = '', c = '') => `<div><dt>${t}</dt><dd class="num ${c}">${v}${s ? `<small>${s}</small>` : ''}</dd></div>`;
-  const spanPick = () => seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span), spanStart = () => (view.span ? new Date(Date.parse(today()) - view.span * 864e5).toISOString().slice(0, 10) : '');
+  // 그래프의 기간. 직접 고른 기간은 view.from과 view.to에 둔다
+  const spanStart = () => (view.span === 'set' ? view.from : view.span ? new Date(Date.parse(today()) - view.span * 864e5).toISOString().slice(0, 10) : ''), spanEnd = () => (view.span === 'set' && view.to < today() ? view.to : today());
+  const inSpan = (l) => l.filter((x) => x.date >= spanStart() && x.date <= spanEnd());
+  const spanPick = () => seg('span', [[183, '6개월'], [365, '1년'], [0, '전체'], ['set', '기간 설정']], view.span);
+  const spanForm = (first, sum = '') => (view.span !== 'set' ? '' : `<form class="span" data-form="span"><label>시작일<input type="date" name="from" value="${view.from}" min="${first}" max="${today()}" required></label><label>끝일<input type="date" name="to" value="${view.to}" min="${first}" max="${today()}" required></label><button class="main">보기</button></form>${sum}`);
+  // 고른 기간에 넣은 돈과 손익. 원금만 아는 계좌(IRP)는 손익이 하루에 몰려 있으므로, 추정한 날부터 셀 때는 뺀다
+  function spanSum(list) {
+    if (view.span !== 'set') return '';
+    const paid = onlyPaid(list), full = inSpan(assetPoints(list, true)), skip = full[0]?.guess && paid.length < list.length ? paid : [], l = skip.length ? inSpan(assetPoints(list.filter((a) => !skip.includes(a.name)))) : full, a = l[0], b = l.at(-1);
+    if (l.length < 2) return '';
+    const put = b.base - a.base, gain = b.value - a.value - put;
+    return `<p class="spansum num">${dot(a.date)} ~ ${dot(b.date)}<span>손익 <b class="${tone(gain)}">${sign(gain)}</b></span><span>더 넣은 돈 <b>${sign(put)}</b></span>${skip.length ? `<small>${skip.map(esc).join(', ')} 제외</small>` : ''}</p>`;
+  }
+  const noSpan = '<p style="padding:28px 0 20px">이 기간에는 그릴 기록이 모자랍니다. 기간을 더 길게 골라 주세요.</p>';
   // 계좌 탭의 순자산과 원금 판. 모든 계좌와 한 계좌가 같은 모양이다
   function worthCard(id, list, name, title, total, day) {
-    const all = assetPoints(list, true), thin = Curve.thin(all.filter((p) => p.date >= spanStart()), false), l = thin.list;
+    const all = assetPoints(list, true), thin = Curve.thin(inSpan(all), false), l = thin.list;
     return `<div class="hero"><div class="sums"><div><p>${title}</p><p class="big num">${won(total)}</p><p>오늘 <b class="${tone(day)}">${sign(day)}</b></p></div>${all.length > 1 ? worthKey(all.at(-1)) : ''}</div>
-      ${all.length > 1 ? `<div class="top">${spanPick()}</div>` : ''}${l.length > 1 ? worthChart(id, l, name) + chartNote(l, thin.unit, true) : `<p style="padding:20px 0 12px">${all.length > 1 ? '이 기간의 기록이 아직 없습니다.' : data.history ? '순자산은 날마다 쌓입니다. 기록이 이틀 이상이면 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.'}</p>`}</div>`;
+      ${all.length > 1 ? `<div class="top">${spanPick()}</div>${spanForm(all[0].date, spanSum(list))}` : ''}${l.length > 1 ? worthChart(id, l, name) + chartNote(l, thin.unit, true) : all.length > 1 ? noSpan : `<p style="padding:20px 0 12px">${data.history ? '순자산은 날마다 쌓입니다. 기록이 이틀 이상이면 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.'}</p>`}</div>`;
   }
   const seg = (k, opts, now) => `<div class="seg" role="group">${opts.map(([v, t]) => `<button data-do="set" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(now)}">${t}</button>`).join('')}</div>`;
   const yearPick = () => `<label class="year"><span>기간</span><select data-view="year"><option value="">전체 기간</option>${[...new Set([today().slice(0, 4), ...yearsOf()])].map((y) => `<option value="${y}" ${y === view.year ? 'selected' : ''}>${y}년</option>`).join('')}</select></label>`;
@@ -358,17 +371,17 @@
     const list = picked().map(account), sum = (k) => add(list, (x) => x[k]), total = sum('total'), debt = sum('debt'), cash = sum('cash'), missing = sum('missing'), l = rowsAll(), p = profit(l), gain = sum('gain');
     const pts = assetPoints(), ready = pts.length > 1, prev = pts.filter((x) => x.date.slice(0, 7) < today().slice(0, 7)).at(-1), mode = view.hero || (ready ? 'asset' : 'profit'), first = l.at(-1)?.date;
     const live = list.flatMap((x) => x.live).filter((h) => h.value !== null), kinds = group(live, kindOf, (h) => h.value); if (cash > 0) kinds.push(['원화 현금', cash]);
-    const start = spanStart(), grown = L.growth(l).map((x) => ({ date: x.date, value: x.total, day: x.day }));
+    const start = spanStart(), end = spanEnd(), grown = L.growth(l).map((x) => ({ date: x.date, value: x.total, day: x.day }));
     // 기간을 자르면 그 앞까지 쌓인 금액에서 시작한다
-    const cut = grown.filter((x) => x.date >= start), before = grown.filter((x) => x.date < start).at(-1), line = [...(before ? [{ ...before, date: start, day: 0 }] : []), ...cut]; if (line.length && line.at(-1).date < today()) line.push({ ...line.at(-1), date: today(), day: 0 });
-    const assets = assetPoints(picked(), true).filter((x) => x.date >= start), thin = Curve.thin(mode === 'asset' ? assets : line, mode === 'profit'), shown = thin.list;
-    const graph = shown.length > 1 ? (mode === 'asset' ? worthChart('hero', shown, '모든 계좌') : chart('hero', (b) => lineChart(b, shown, `누적 확정 손익, 지금 ${sign(shown.at(-1).value)}`, (x) => `${dot(x.date)}<br>누적 <b>${sign(x.value)}</b>${x.diff ? `<br>${thin.unit ? '앞 점보다' : '그날'} ${sign(x.diff)}` : ''}`, true))) + chartNote(shown, thin.unit, mode === 'asset')
-      : `<p style="padding:28px 0 20px">${mode === 'asset' ? (data.history ? '순자산은 오늘부터 날마다 쌓입니다. 내일부터 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.') : '이 기간에 확정된 손익이 없습니다.'}</p>`;
+    const cut = inSpan(grown), before = grown.filter((x) => x.date < start).at(-1), line = [...(before ? [{ ...before, date: start, day: 0 }] : []), ...cut]; if (line.length && line.at(-1).date < end) line.push({ ...line.at(-1), date: end, day: 0 });
+    const whole = assetPoints(picked(), true), assets = inSpan(whole), thin = Curve.thin(mode === 'asset' ? assets : line, mode === 'profit'), shown = thin.list;
+    const graph = shown.length > 1 ? (mode === 'asset' ? worthChart('hero', shown, '모든 계좌') : chart('hero', (b) => lineChart(b, shown, `누적 확정 손익, 끝 날 ${sign(shown.at(-1).value)}`, (x) => `${dot(x.date)}<br>누적 <b>${sign(x.value)}</b>${x.diff ? `<br>${thin.unit ? '앞 점보다' : '그날'} ${sign(x.diff)}` : ''}`, true))) + chartNote(shown, thin.unit, mode === 'asset')
+      : mode === 'asset' && ready ? noSpan : `<p style="padding:28px 0 20px">${mode === 'asset' ? (data.history ? '순자산은 오늘부터 날마다 쌓입니다. 내일부터 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.') : '이 기간에 확정된 손익이 없습니다.'}</p>`;
     const div = l.filter((t) => t.type === '배당'), tops = group(div, (t) => t.name || t.code, dividendOf).slice(0, 5), byYear = [...new Set(l.map((t) => t.date.slice(0, 4)))].map((y) => [y, profit(l.filter((t) => t.date.startsWith(y)))]);
     const places = view.account ? '' : `<section><h2>계좌별 순자산</h2>${shares(list.map((x) => [x.a.name, x.total, `오늘 <span class="${tone(x.today)}">${sign(x.today)}</span>`]).sort((a, b) => b[1] - a[1]), total)}</section>`;
     const check = `<section><h2>이번 달 확인할 것</h2><div id="todo">${todo()}</div></section>`;
     return `<div class="lead-row"><div class="hero"><div class="sums"><div><p>순자산${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total)}</p><p>오늘 <b class="${tone(sum('today'))}">${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p></div>${ready ? worthKey(pts.at(-1)) : ''}</div>
-      <div class="top">${seg('hero', [['asset', '순자산과 원금'], ['profit', '누적 확정 손익']], mode)}${spanPick()}</div>${graph}</div>${pc.matches ? check : ''}</div>
+      <div class="top">${seg('hero', [['asset', '순자산과 원금'], ['profit', '누적 확정 손익']], mode)}${spanPick()}</div>${spanForm((mode === 'asset' ? whole[0]?.date : l.at(-1)?.date) || today(), mode === 'asset' ? spanSum(picked()) : line.length > 1 ? `<p class="spansum num">${dot(line[0].date)} ~ ${dot(line.at(-1).date)}<span>확정 손익 <b class="${tone(line.at(-1).value - line[0].value + line[0].day)}">${sign(line.at(-1).value - line[0].value + line[0].day)}</b></span></p>` : '')}${graph}</div>${pc.matches ? check : ''}</div>
       ${missing ? noPrice(list) : ''}
       <dl class="figs">${fig('총 손익', sign(p.total + gain), first ? `${dot(first.slice(0, 7))}부터의 기록` : '', tone(p.total + gain))}${fig('판 손익', sign(p.pnl), p.unknown ? `산 기록이 모자란 ${p.unknown}건 제외` : '수수료와 세금 뺀 값', tone(p.pnl))}${fig('받은 배당금', won(p.dividend), Math.round(p.interest) ? `이자 ${sign(p.interest)} 별도` : '세금 뺀 값')}${fig('안 판 종목 손익', sign(gain), sum('cost') ? pct(gain / sum('cost')) : '', tone(gain))}</dl>
       <div class="cols">${pc.matches ? '' : check}<section><h2>자산 구성</h2>${kinds.length ? ring(kinds, add(kinds, (k) => k[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}<p class="small" style="margin-bottom:0">종목 이름을 보고 나눈 것입니다.</p></section>
@@ -807,7 +820,7 @@
       await save({ accounts, holdings }); }),
     dropTrade: (el) => confirmed(el, '한 번 더 누르면 지웁니다') && run(el, () => save({ trades: data.trades.filter((t) => t.id !== $('form', dialog).dataset.id) })),
     // span은 숫자, 나머지는 글자로 둔다
-    set: (el) => { const { k, v } = el.dataset; view[k] = k === 'span' ? +v : v; view.limit = 60; render(); $(`[data-do="set"][data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
+    set: (el) => { const { k, v } = el.dataset; if (v === 'set' && view.span !== 'set') { view.from = view.from || spanStart() || new Date(Date.parse(today()) - 365 * 864e5).toISOString().slice(0, 10); view.to = view.to || today(); } view[k] = k === 'span' && v !== 'set' ? +v : v; view.limit = 60; render(); $(`[data-do="set"][data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
     month: (el) => { view.month = view.month === el.dataset.k ? '' : el.dataset.k; render(); if (view.month) $('#detail')?.scrollIntoView({ block: 'center' }); }, more: () => { view.limit += 100; render(); },
     pickAccount: (el) => { view.account = el.dataset.name; view.month = ''; view.limit = 60; render(); scrollTo(0, 0); }, menu: more, excel,
     copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = '복사했습니다'; } catch { el.textContent = '복사가 막혀 있습니다'; } },
@@ -845,6 +858,7 @@
     }),
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });
+  forms.span = (f) => { const d = [f.from.value, f.to.value].sort(); if (!d[0]) return; [view.from, view.to] = d; render(); };
   document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form]?.(e.target); });
   document.addEventListener('input', (e) => { if (e.target.name === 'code' && !e.target.readOnly) fillName(e.target); });
   document.addEventListener('change', (e) => {

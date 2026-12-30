@@ -189,3 +189,9 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 .figs.many dd small{white-space:normal}
 /* 그래프를 길게 눌러도 글자가 선택되지 않는다 */
 figure,figure *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+/* 그래프의 기간을 직접 고르는 칸 */
+form.span{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:0 0 12px}form.span label{flex:1 1 130px;max-width:190px}form.span input{appearance:none;-webkit-appearance:none}
+.hero .spansum{display:flex;flex-wrap:wrap;gap:2px 16px;margin:0 0 10px;font-size:15px}.hero .spansum .up{color:var(--up)}.hero .spansum .down{color:var(--down)}
+@media(min-width:1000px){form.span{justify-content:flex-end}form.span label{flex:0 0 170px}.hero .spansum{justify-content:flex-end}}
+@media(max-width:560px){form.span label{flex:1 1 calc(50% - 5px);max-width:none}form.span button{width:100%}.hero .seg button{padding:0 11px}}
+form.span button{min-height:44px}
