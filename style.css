@@ -195,3 +195,5 @@ form.span{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:0 0 1
 @media(min-width:1000px){form.span{justify-content:flex-end}form.span label{flex:0 0 170px}.hero .spansum{justify-content:flex-end}}
 @media(max-width:560px){form.span label{flex:1 1 calc(50% - 5px);max-width:none}form.span button{width:100%}.hero .seg button{padding:0 11px}}
 form.span button{min-height:44px}
+#bot .stats dd small{font-weight:600;white-space:nowrap}#bot .stats .up small,#bot .stats small.up{color:var(--up)}#bot .stats small.down{color:var(--down)}
+@media(max-width:560px){table.etf{font-size:14px}table.etf :is(th,td){padding:9px 3px}table.etf td:first-child small{display:block}}
