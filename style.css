@@ -42,7 +42,7 @@ form:not([data-kind=IRP]) .irp{display:none}.check{display:flex;gap:8px;align-it
 
 /* ---------- 틀 ---------- */
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere;overflow-x:clip}
-#page{max-width:760px;margin:0 auto}body.open #page{max-width:1240px;margin:0}
+#page{max-width:760px;margin:0 auto}body.open #page{max-width:2000px;margin:0}
 header{display:flex;align-items:center;gap:8px;padding:calc(12px + env(safe-area-inset-top)) 20px 10px}header>div{margin-right:auto}
 h1{font-size:25px;line-height:1.2;margin:0;letter-spacing:-.02em;white-space:nowrap}h2{font-size:19px;line-height:1.3;margin:0 0 14px;letter-spacing:-.01em}.head h2,.bar h2,.orders h2{margin:0}
 #when{font-size:13px;color:var(--soft)}#who{margin:0}#who span{display:none}#who select{margin:0;width:auto;max-width:36vw}
@@ -83,3 +83,30 @@ tr[aria-selected=true] td{background:var(--field)}td .text{min-height:32px;paddi
 @media(min-width:900px){#bot,#app>section>.list{max-width:860px}.wide{margin:0;padding:0}}
 .wide th,.wide td{white-space:nowrap}.wide td{padding-inline:7px}
 div.warnbox{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px}div.warnbox .text{padding:0}
+
+/* ---------- 연금 매수의 막대: 세로줄이 목표 ---------- */
+.pension .track{overflow:visible;margin-top:7px}.pension .track em{inset:-4px auto;width:2px;margin-left:-1px;border:0;opacity:1;background:var(--ink)}
+.pension h2 span{font-weight:500}.pension form[data-form=calc]{margin:0 0 14px}.pension{padding:26px 0;row-gap:20px}.intro{margin:0}.pension details{margin-top:14px}.pension summary{font-weight:500;font-size:15px}.small-row{margin:6px 0 0 -8px;gap:0 8px}
+
+/* ---------- PC: 넓은 화면 ---------- */
+.cols>section{border-bottom:1px solid var(--line)}
+@media(min-width:1000px){
+body.open header{padding:24px 40px 16px}body.open main{padding:0 40px 56px}#notice:not(:empty){margin:4px 40px}
+h1{font-size:28px}main button,main .btn{min-height:38px;padding:0 14px}main select,main input{min-height:40px}main button.text{padding:0 8px}
+.lead-row{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:40px;align-items:start}.lead-row>section{border:0;padding:8px 0}
+.figs{padding:22px 0 24px}.figs dd{font-size:clamp(20px,1.7vw,28px)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}.cols>section,.cols>section:first-child{padding:26px 0}.cols>section:nth-last-child(-n+2){border:0}
+.two{column-gap:56px}.two>div>section:first-child{padding:26px 0}.two>div>section:last-child{border:0}
+.two.lead{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.two.late{grid-template-columns:minmax(0,1fr)}.two.late>section:first-child:not(:last-child){border-bottom:1px solid var(--line)}
+#bot,#app>section>.list{max-width:none}
+table.pc{font-size:15px}table.pc th,table.pc td{padding:10px 12px;vertical-align:middle}table.pc :is(th,td):first-child{padding-left:0}table.pc :is(th,td):last-child{padding-right:0}
+table.pc .note{white-space:normal;min-width:120px;font-size:14px;color:var(--soft)}table.pc button.text{min-height:28px;padding:0;color:var(--ink);text-align:left;font-size:15px}
+table.pc tr[data-do]{cursor:pointer}table.pc tbody tr:hover td{background:var(--field)}
+.calc input,.calc button{min-height:44px}
+dialog{width:min(720px,100%)}
+}
+@media(min-width:1240px){.lead-row{grid-template-columns:minmax(0,1fr) 400px}}
+@media(min-width:1000px) and (max-width:1499px){table.pc th,table.pc td{padding-inline:7px}table.pc{font-size:14px}table.pc button.text{font-size:14px}table.pc .note{min-width:90px}}
+@media(min-width:1500px){.two.lead{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.two.late{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.two.late>section:first-child:not(:last-child){border:0}}
+@media(min-width:2100px){.cols{grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}.cols>section{border:0}}
+.wide :is(th,td):first-child{padding-left:0}main>.two:last-child{border-bottom:0}

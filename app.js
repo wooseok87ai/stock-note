@@ -72,7 +72,7 @@
     return { ...c, cash: x.cash, r: Rebalance.buy({ cash: x.cash + c.amount, riskLimit: habit(a).type === 'IRP' ? 0.7 : 1, items: itemsOf(a, x) }) };
   }
   const lastDeposit = (a) => data.trades.filter((t) => t.account === a.name && t.type === '입금' && t.source === '직접').reduce((m, t) => (!m || t.date >= m.date ? t : m), null)?.amount || habit(a).amount || '';
-  const calcForm = (a, b) => `<form data-form="calc" data-name="${esc(a.name)}"><h3>넣은 돈으로 살 것</h3><div class="calc"><label>넣을 금액(원)<input name="amount" inputmode="numeric" value="${b ? b.amount : lastDeposit(a)}"></label><button class="main">${b ? '다시 계산하기' : '계산하기'}</button></div><p class="msg bad" role="status"></p></form>`;
+  const calcForm = (a, b) => { const v = b ? b.amount : lastDeposit(a); return `<form data-form="calc" data-name="${esc(a.name)}"><div class="calc"><label>${habit(a).amount ? '이번 달 넣을 금액(원)' : '넣을 금액(원)'}<input name="amount" inputmode="numeric" value="${v === '' ? '' : cnt(v)}"></label><button class="main">계산하기</button></div><p class="msg bad" role="status"></p></form>`; };
   function buyBox(a, b, band) {
     const r = b.r, o = r.orders, off = r.rows.some((i) => Math.abs(i.weightAfter - i.target) > band + 1e-9);
     return `<div class="orders"><h2>${r.errors.length ? '계산하려면 확인이 필요합니다' : o.length ? `${won(b.amount)}으로 목표에 맞춰 살 수량` : '이 돈으로 살 수 있는 것이 없습니다'}</h2>
@@ -140,8 +140,8 @@
     if (!s.capital) return '';
     const held = new Map((s.held || []).map((h) => [h.code, h])), codes = [...new Set([...(s.bundles || []).flatMap((g) => g.codes.map(([c]) => c)), 'SGOV', ...held.keys()])], old = codes.some((c) => held.has(c) && !s.prices?.[c]);
     const rows = codes.map((c) => ({ c, qty: held.get(c)?.qty || 0, value: (held.get(c)?.qty || 0) * (s.prices?.[c] || held.get(c)?.avg || 0) })), total = rows.reduce((t, r) => t + r.value, +s.cash || 0);
-    const row = (name, qty, value) => `<tr${value || qty === '' ? '' : ' class="soft"'}><td>${name}</td><td class="n">${qty}</td><td class="n">${Math.round(value).toLocaleString('en-US')}</td><td class="n">${total > 0 ? (value / total * 100).toFixed(1) : '0.0'}%</td></tr>`;
-    return `<h3>가진 ETF와 비중</h3><table><tr><th>종목</th><th class="n">수량</th><th class="n">금액(달러)</th><th class="n">비중</th></tr>${rows.map((r) => row(esc(r.c) + (r.c === 'SGOV' ? ' <small>쉬는 돈</small>' : ''), `${cnt(r.qty)}주`, r.value)).join('')}${row('남은 현금', '', +s.cash || 0)}<tr><th>합계</th><td></td><td class="n"><b>${Math.round(total).toLocaleString('en-US')}</b></td><td class="n">100%</td></tr></table>
+    const row = (name, qty, value, avg) => `<tr${value || qty === '' ? '' : ' class="soft"'}><td>${name}</td><td class="n">${qty}</td>${pc.matches ? `<td class="n">${avg ? usd(avg) : ''}</td>` : ''}<td class="n">${Math.round(value).toLocaleString('en-US')}</td><td class="n">${total > 0 ? (value / total * 100).toFixed(1) : '0.0'}%</td></tr>`;
+    return `<h3>가진 ETF와 비중</h3><table><tr><th>종목</th><th class="n">수량</th>${pc.matches ? '<th class="n">평균 단가</th>' : ''}<th class="n">금액(달러)</th><th class="n">비중</th></tr>${rows.map((r) => row(esc(r.c) + (r.c === 'SGOV' ? ' <small>쉬는 돈</small>' : ''), `${cnt(r.qty)}주`, r.value, held.get(r.c)?.avg)).join('')}${row('남은 현금', '', +s.cash || 0)}<tr><th>합계</th><td></td>${pc.matches ? '<td></td>' : ''}<td class="n"><b>${Math.round(total).toLocaleString('en-US')}</b></td><td class="n">100%</td></tr></table>
       <p class="small" style="margin-top:8px">${held.size ? (old ? '시세를 받지 못한 종목은 산 가격으로 계산했습니다. ' : '최근 시세로 계산했고 10분쯤 늦을 수 있습니다. ') : ''}${s.park === false && !held.has('SGOV') ? 'SGOV에 쉬는 돈을 넣는 기능은 꺼져 있습니다.' : ''}</p>`;
   }
   function botBox() {
@@ -152,15 +152,19 @@
     const lines = [lost ? `마지막 소식은 ${ago(age)}입니다. iMac이 꺼졌거나 잠들었을 수 있고, 그동안은 사고파는 주문이 나가지 않을 수 있습니다.` : '', s.state === 'stop' ? (s.canStart ? '새로 사지도, 신호가 나와도 팔지도 않습니다.' : `이유: ${s.reason || '모름'}. iMac에서 확인하고 resume으로 풀어 주세요.`) : '', s.state === 'off' ? '켜는 것은 iMac에서만 할 수 있습니다.' : '', ...(s.warn || [])].filter(Boolean);
     const held = (s.held || []).map((h) => `<li><div class="item"><b>${esc(h.code)}</b><b class="num">${cnt(h.qty)}주</b><small>평균 ${usd(h.avg)}</small><span></span></div></li>`).join('');
     const mark = (o) => (o.filled ? `${cnt(o.filled)}주 × ${usd(o.price)}` : { done: '체결 안 됨', rejected: '거절됨', sent: '체결 기다리는 중', sending: '결과 모름' }[o.status] || esc(o.status));
-    return `<section id="bot"><h2>미국 ETF 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
+    const heldList = `${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}`, orders = `${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}`;
+    const ran = `<p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준. 가격은 달러입니다.` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>`;
+    return `${pc.matches ? '<div class="two" id="bot"><section>' : '<section id="bot">'}<h2>미국 ETF 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
       ${lines.map((t) => `<p class="small">${esc(t)}</p>`).join('')}
       ${waiting ? `<p class="small"><b>${w.act === 'stop' ? '정지' : '시작'} 요청을 보냈습니다.</b> ${late ? `iMac이 아직 답하지 않았습니다. ${w.act === 'stop' ? '주문이 계속 나갈 수 있으니 급하면 증권 앱을 확인하고 iMac에서 stop을 실행해 주세요.' : ''}` : 'iMac이 받으면 표시가 바뀝니다. 보통 1분 안에 됩니다.'}</p>` : s.done?.result && (s.state !== 'stop' || s.canStart) ? `<p class="small">마지막 요청(${esc((s.done.at || '').slice(5).replace('-', '/'))}): ${esc(s.done.result)}</p>` : ''}
       <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
       ${s.capital ? `<dl class="stats"><div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
-      ${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}
-      <details open><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준. 가격은 달러입니다.` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>
+      ${pc.matches && s.capital ? '' : heldList}
+      ${pc.matches ? `${shareTable(s)}<h3>주문</h3>${orders}</section>
+      <section><h2>신호</h2>${ran}${s.bundles?.length ? `<ul class="list">${s.bundles.map(bundle).join('')}</ul>` : ''}</section></div>`
+        : `<details open><summary>신호와 주문 기록</summary>${ran}
       ${shareTable(s)}${s.bundles?.length ? `<h3>신호</h3><ul class="list">${s.bundles.map(bundle).join('')}</ul><h3>주문</h3>` : ''}
-      ${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}</details></section>`;
+      ${orders}</details></section>`}`;
   }
   function takeBot(out) { data.bot = out.bot; data.botAt = botAt = Date.now(); if (!sample) store(DATA, data); }
   function drawBot() {
@@ -227,6 +231,9 @@
   }
 
   /* ---------- 공통 조각 ---------- */
+  // 넓은 화면에서는 목록 대신 표로 보여 준다. heads: 제목 앞에 #이 있으면 숫자 칸
+  const pc = matchMedia('(min-width:1000px)'); pc.addEventListener('change', () => { if (data && !dialog.open) render(); });
+  const table = (heads, rows) => `<div class="wide"><table class="pc"><thead><tr>${heads.map((h) => `<th${h[0] === '#' ? ' class="n"' : ''}>${h.replace('#', '')}</th>`).join('')}</tr></thead><tbody>${rows.map(([cells, attr = '']) => `<tr ${attr}>${cells.map((c, i) => { const [t, k = ''] = Array.isArray(c) ? c : [c]; return `<td class="${heads[i][0] === '#' ? 'n num ' : ''}${k}">${t}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
   const fig = (t, v, s = '', c = '') => `<div><dt>${t}</dt><dd class="num ${c}">${v}${s ? `<small>${s}</small>` : ''}</dd></div>`;
   const seg = (k, opts, now) => `<div class="seg" role="group">${opts.map(([v, t]) => `<button data-do="set" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(now)}">${t}</button>`).join('')}</div>`;
   const yearPick = () => `<label class="year"><span>기간</span><select data-view="year"><option value="">전체 기간</option>${[...new Set([today().slice(0, 4), ...yearsOf()])].map((y) => `<option value="${y}" ${y === view.year ? 'selected' : ''}>${y}년</option>`).join('')}</select></label>`;
@@ -246,11 +253,11 @@
   }
   const plot = (W, H, label, body) => `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" tabindex="0" aria-label="${esc(label)}. 좌우 화살표로 옮깁니다.">${body}</svg><div class="tip" hidden></div>`;
   const lines = (s, Y, W, R, line, base) => s.ticks.map((v) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:${v ? line : base}"/><text class="axis" x="${W - R + 8}" y="${Y(v) + 4}">${short(v)}</text>`).join('');
-  // 날짜 간격대로 놓은 선 하나. list: [{date, value}]
-  function lineChart(box, list, label, text, stairs) {
-    const W = Math.max(280, box.clientWidth), H = W > 600 ? 280 : 220, R = 62, B = 26, T = 10, time = (d) => Date.parse(d), v = list.map((x) => x.value), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1;
-    const s = scale(stairs ? Math.min(0, lo) : Math.max(0, lo - pad), stairs ? Math.max(0, hi) : hi + pad * 0.3), from = time(list[0].date), wide = time(list.at(-1).date) - from || 1, X = (d) => 5 + (time(d) - from) / wide * (W - R - 10), Y = (n) => T + (s.max - n) / (s.max - s.min) * (H - T - B);
-    const path = list.map((x, i) => { const px = X(x.date).toFixed(1), py = Y(x.value).toFixed(1); return i ? (stairs ? `H${px}V${py}` : `L${px} ${py}`) : `M${px} ${py}`; }).join(''), end = list.at(-1), floor = Y(Math.max(s.min, 0));
+  // 날짜 간격대로 놓은 곡선 하나. 곡선은 기록한 점을 모두 지나고, 두 점 사이에서 그 값들을 넘지 않는다. list: [{date, value}]
+  function lineChart(box, list, label, text, zero) {
+    const W = Math.max(280, box.clientWidth), H = W > 1000 ? 320 : W > 600 ? 280 : 220, R = 62, B = 26, T = 10, time = (d) => Date.parse(d), v = list.map((x) => x.value), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1;
+    const s = scale(zero ? Math.min(0, lo) : Math.max(0, lo - pad), zero ? Math.max(0, hi) : hi + pad * 0.3), from = time(list[0].date), wide = time(list.at(-1).date) - from || 1, X = (d) => 5 + (time(d) - from) / wide * (W - R - 10), Y = (n) => T + (s.max - n) / (s.max - s.min) * (H - T - B);
+    const path = Curve.path(list.map((x) => [X(x.date), Y(x.value)])), end = list.at(-1), floor = Y(Math.max(s.min, 0));
     const days = wide / 864e5, step = days > 1100 ? 'year' : days > 75 ? 'month' : 'day', marks = []; let cur = new Date(from);
     if (step === 'year') cur = new Date(Date.UTC(cur.getUTCFullYear() + 1, 0, 1)); else if (step === 'month') cur = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth() + 1, 1));
     while (+cur <= time(end.date)) {
@@ -264,8 +271,8 @@
   }
   // 0에서 위아래로 쌓는 막대. parts(x): [[값, 색], …]
   function columns(box, list, parts, label, text) {
-    const W = Math.max(280, box.clientWidth), H = 230, R = 62, B = 26, T = 8, s = scale(Math.min(0, ...list.map((x) => add(parts(x), (p) => Math.min(0, p[0])))), Math.max(1, ...list.map((x) => add(parts(x), (p) => Math.max(0, p[0])))));
-    const slot = (W - R) / list.length, w = Math.min(24, slot * 0.66), X = (i) => slot * (i + 0.5), Y = (n) => T + (s.max - n) / (s.max - s.min) * (H - T - B), k = Math.max(1, Math.ceil(list.length * 40 / (W - R))), gap = (s.max - s.min) / (H - T - B) * 2;
+    const W = Math.max(280, box.clientWidth), H = pc.matches ? 280 : 230, R = 62, B = 26, T = 8, s = scale(Math.min(0, ...list.map((x) => add(parts(x), (p) => Math.min(0, p[0])))), Math.max(1, ...list.map((x) => add(parts(x), (p) => Math.max(0, p[0])))));
+    const slot = (W - R) / list.length, w = Math.min(pc.matches ? 34 : 24, slot * 0.66), X = (i) => slot * (i + 0.5), Y = (n) => T + (s.max - n) / (s.max - s.min) * (H - T - B), k = Math.max(1, Math.ceil(list.length * 40 / (W - R))), gap = (s.max - s.min) / (H - T - B) * 2;
     const block = (x, a, b, c, round) => { const y0 = Y(a), y1 = Y(b), h = Math.abs(y1 - y0), r = round ? Math.min(4, h, w / 2) : 0, d = b >= a ? 1 : -1; return h < 0.3 ? '' : `<path d="M${x} ${y0}V${y1 + d * r}Q${x} ${y1} ${x + r} ${y1}H${x + w - r}Q${x + w} ${y1} ${x + w} ${y1 + d * r}V${y0}Z" style="fill:${c}"/>`; };
     box.innerHTML = plot(W, H, label, `${lines(s, Y, W, R, 'var(--line)', 'var(--soft)')}<line class="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft)" visibility="hidden"/>${list.map((x, i) => {
       let up = 0, down = 0; const ps = parts(x).filter((p) => p[0]);
@@ -302,14 +309,15 @@
     const graph = shown.length > 1 ? chart('hero', (b) => (mode === 'asset' ? lineChart(b, assets, `순자산 추이, 지금 ${won(total)}`, (x) => `${dot(x.date)}<br>순자산 <b>${won(x.value)}</b>`) : lineChart(b, line, `누적 확정 손익, 지금 ${sign(line.at(-1).value)}`, (x) => `${dot(x.date)}<br>누적 <b>${sign(x.value)}</b>${x.day ? `<br>그날 ${sign(x.day)}` : ''}`, true)))
       : `<p style="padding:28px 0 20px">${mode === 'asset' ? (data.history ? '순자산은 오늘부터 날마다 쌓입니다. 내일부터 선이 그려집니다.' : '순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다.') : '이 기간에 확정된 손익이 없습니다.'}</p>`;
     const div = l.filter((t) => t.type === '배당'), tops = group(div, (t) => t.name || t.code, dividendOf).slice(0, 5), byYear = [...new Set(l.map((t) => t.date.slice(0, 4)))].map((y) => [y, profit(l.filter((t) => t.date.startsWith(y)))]);
-    return `<div class="hero"><p>순자산${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total)}</p><p>오늘 <b>${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p>
-      <div class="top">${seg('hero', [['asset', '순자산'], ['profit', '누적 확정 손익']], mode)}${seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span)}</div>${graph}</div>
+    const places = view.account ? '' : `<section><h2>계좌별 순자산</h2>${shares(list.map((x) => [x.a.name, x.total, `오늘 <span class="${tone(x.today)}">${sign(x.today)}</span>`]).sort((a, b) => b[1] - a[1]), total)}</section>`;
+    const check = `<section><h2>이번 달 확인할 것</h2><div id="todo">${todo()}</div></section>`;
+    return `<div class="lead-row"><div class="hero"><p>순자산${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total)}</p><p>오늘 <b>${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p>
+      <div class="top">${seg('hero', [['asset', '순자산'], ['profit', '누적 확정 손익']], mode)}${seg('span', [[183, '6개월'], [365, '1년'], [0, '전체']], view.span)}</div>${graph}</div>${pc.matches ? check : ''}</div>
       ${missing ? `<p class="small" style="margin:12px 0 0">현재가를 모르는 종목 ${missing}개는 합계에서 뺐습니다.</p>` : ''}
       <dl class="figs">${fig('총 손익', sign(p.total + gain), first ? `${dot(first.slice(0, 7))}부터의 기록` : '', tone(p.total + gain))}${fig('판 손익', sign(p.pnl), p.unknown ? `산 기록이 모자란 ${p.unknown}건 제외` : '수수료와 세금 뺀 값', tone(p.pnl))}${fig('받은 배당금', won(p.dividend), Math.round(p.interest) ? `이자 ${sign(p.interest)} 별도` : '세금 뺀 값')}${fig('안 판 종목 손익', sign(gain), sum('cost') ? pct(gain / sum('cost')) : '', tone(gain))}</dl>
-      <div class="two lead"><section><h2>이번 달 확인할 것</h2><div id="todo">${todo()}</div></section><section><h2>자산 구성</h2>${kinds.length ? shares(kinds, add(kinds, (k) => k[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}<p class="small">종목 이름을 보고 나눈 것입니다.</p></section></div>
-      <div class="two"><section><h2>연도별 손익과 배당금</h2>${byYear.length ? `<div class="wide"><table><tr><th>연도</th><th class="n">합계</th><th class="n">판 손익</th><th class="n">배당금</th><th class="n">이자</th></tr>${byYear.map(([y, x]) => `<tr><td>${y}년</td><td class="n ${tone(x.total)}"><b>${sign(x.total)}</b></td><td class="n">${sign(x.pnl)}</td><td class="n">${won(x.dividend)}</td><td class="n">${sign(x.interest)}</td></tr>`).join('')}</table></div>` : '<p class="soft">아직 기록이 없습니다.</p>'}</section>
-      <section><h2>배당을 많이 준 종목</h2>${tops.length ? `<ul class="rows">${tops.map(([n, v]) => `<li><b>${esc(n)}</b><b class="num">${won(v)}</b><small>최근 ${dot(div.find((t) => (t.name || t.code) === n).date)}</small></li>`).join('')}</ul>` : '<p class="soft">받은 배당금이 없습니다.</p>'}</section></div>
-      ${view.account ? '' : `<section><h2>계좌별 순자산</h2>${shares(list.map((x) => [x.a.name, x.total, `오늘 <span class="${tone(x.today)}">${sign(x.today)}</span>`]).sort((a, b) => b[1] - a[1]), total)}</section>`}`;
+      <div class="cols">${pc.matches ? '' : check}<section><h2>자산 구성</h2>${kinds.length ? shares(kinds, add(kinds, (k) => k[1])) : '<p class="soft">가진 종목이 없습니다.</p>'}<p class="small">종목 이름을 보고 나눈 것입니다.</p></section>
+      ${pc.matches ? places : ''}<section><h2>연도별 손익과 배당금</h2>${byYear.length ? `<div class="wide"><table><tr><th>연도</th><th class="n">합계</th><th class="n">판 손익</th><th class="n">배당금</th><th class="n">이자</th></tr>${byYear.map(([y, x]) => `<tr><td>${y}년</td><td class="n ${tone(x.total)}"><b>${sign(x.total)}</b></td><td class="n">${sign(x.pnl)}</td><td class="n">${won(x.dividend)}</td><td class="n">${sign(x.interest)}</td></tr>`).join('')}</table></div>` : '<p class="soft">아직 기록이 없습니다.</p>'}</section>
+      <section><h2>배당을 많이 준 종목</h2>${tops.length ? `<ul class="rows">${tops.map(([n, v]) => `<li><b>${esc(n)}</b><b class="num">${won(v)}</b><small>최근 ${dot(div.find((t) => (t.name || t.code) === n).date)}</small></li>`).join('')}</ul>` : '<p class="soft">받은 배당금이 없습니다.</p>'}</section>${pc.matches ? '' : places}</div>`;
   }
   function todo() {
     const out = [], month = today().slice(0, 7), when = `${+month.slice(5)}월`, b = data.bot;
@@ -332,8 +340,9 @@
     const now = today(), past = view.year && add(every.filter((t) => t.date.startsWith(String(view.year - 1)) && (view.year !== now.slice(0, 4) || t.date.slice(5) <= now.slice(5))), dividendOf), best = ms.reduce((a, b) => (b.kr + b.us > a.kr + a.us ? b : a), ms[0]), div = (n) => (total ? `${(n / total * 100).toFixed(0)}%` : ''), n = view.limit > 60 ? l.length : 10;
     return `<div class="bar">${yearPick()}<button data-do="editTrade" data-id="" data-kind="배당">배당금 적기</button></div>
       <dl class="figs">${fig('받은 배당금 (세금 뺀 값)', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('국내 상장', won(kr), div(kr))}${fig('해외 상장', won(total - kr), div(total - kr))}</dl>
-      ${total ? `<section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">국내 상장</span><span style="--c:var(--s2)">해외 상장</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>국내 상장 ${won(x.kr)}<br>해외 상장 ${won(x.us)}`))}</section>
-      <div class="two"><section><h2>종목별</h2>${shares(group(l, (t) => t.name || t.code, dividendOf), total)}</section><section><h2>받은 기록</h2>${tradeList(l.slice(0, n))}${l.length > n ? `<button data-do="more">${l.length}건 모두 보기</button>` : ''}</section></div>
+      ${total ? `<div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">국내 상장</span><span style="--c:var(--s2)">해외 상장</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>국내 상장 ${won(x.kr)}<br>해외 상장 ${won(x.us)}`))}</section>
+      <section><h2>종목별</h2>${shares(group(l, (t) => t.name || t.code, dividendOf), total)}</section></div>
+      <section><h2>받은 기록</h2>${pc.matches ? table(['날짜', '종목', '계좌', '상장', '#세금 전', '#세금', '#받은 금액'], l.slice(0, n).map((t) => [[dot(t.date), rowName(t), esc(t.account), region(t), won(L.gross(t)), won(+t.tax || 0), `<b>${won(dividendOf(t))}</b>`], rowGo(t)])) : tradeList(l.slice(0, n))}${l.length > n ? `<button data-do="more">${l.length}건 모두 보기</button>` : ''}</section>
       <p class="small">한국에 상장된 미국 ETF의 분배금은 국내 상장에 들어갑니다.</p>` : '<section><p>이 기간에 받은 배당금이 없습니다.</p></section>'}`;
   }
 
@@ -342,13 +351,14 @@
     if (!ledger().length) return nothing();
     const l = inYear(rowsAll()), ms = periods(l), p = profit(l), done = ms.filter((x) => x.total), best = done.reduce((a, b) => (!a || b.total > a.total ? b : a), null), worst = done.reduce((a, b) => (!a || b.total < a.total ? b : a), null), unit = view.year ? '달' : '해';
     const pick = ms.find((x) => x.month === view.month), detail = pick?.list.filter((t) => ['매도', '배당', '이자'].includes(t.type));
+    const stockTable = `<div class="wide"><table><tr><th>종목</th><th class="n">손익</th><th class="n">매도</th></tr>${L.byStock(l).map((x) => `<tr><td>${esc(x.name)}</td><td class="n ${tone(x.total)}">${sign(x.total)}</td><td class="n">${x.sells ? `${x.wins}/${x.sells - x.unknown} 이익` : ''}</td></tr>`).join('')}</table></div>`, byStock = pc.matches ? `<section><h2>종목별 손익</h2>${stockTable}</section>` : `<section><details><summary>종목별 손익</summary>${stockTable}</details></section>`;
     return `<div class="bar">${yearPick()}</div>
       <dl class="figs">${fig('확정된 손익', sign(p.total), '판 손익 + 배당금 + 이자', tone(p.total))}${fig(`이익 난 ${unit}`, `${ms.filter((x) => x.total > 0).length} / ${ms.length}`)}${best ? fig(`가장 좋았던 ${unit}`, sign(best.total), ym(best.month), tone(best.total)) + fig(`가장 나빴던 ${unit}`, sign(worst.total), ym(worst.month), tone(worst.total)) : ''}</dl>
       ${p.unknown ? `<p class="small">매도 ${p.unknown}건은 산 기록이 없거나 모자라 손익에서 뺐습니다. 더 오래된 거래내역을 넣으면 계산됩니다.</p>` : ''}
-      ${ms.length ? `<section><h2>${unit === '달' ? '월별' : '연도별'} 확정 손익</h2><div class="keys"><span style="--c:var(--up)">이익</span><span style="--c:var(--down)">손실</span></div>${chart('pnl', (b) => columns(b, ms, (x) => [[x.total, x.total < 0 ? 'var(--down)' : 'var(--up)']], `확정 손익 합계 ${sign(p.total)}`, (x) => `${ym(x.month)}<br><b>${sign(x.total)}</b><br>판 손익 ${sign(x.pnl)}<br>배당금 ${won(x.dividend)}<br>이자 ${sign(x.interest)}`))}</section>` : ''}
-      ${pick ? `<section id="detail"><div class="head"><h2>${ym(pick.month)}에 생긴 손익</h2><button data-do="month" data-k="${pick.month}">닫기</button></div>${detail.length ? tradeList(detail) : '<p>확정된 손익이 없습니다.</p>'}</section>` : ''}
+      <div class="two lead"><div>${ms.length ? `<section><h2>${unit === '달' ? '월별' : '연도별'} 확정 손익</h2><div class="keys"><span style="--c:var(--up)">이익</span><span style="--c:var(--down)">손실</span></div>${chart('pnl', (b) => columns(b, ms, (x) => [[x.total, x.total < 0 ? 'var(--down)' : 'var(--up)']], `확정 손익 합계 ${sign(p.total)}`, (x) => `${ym(x.month)}<br><b>${sign(x.total)}</b><br>판 손익 ${sign(x.pnl)}<br>배당금 ${won(x.dividend)}<br>이자 ${sign(x.interest)}`))}</section>` : ''}
+      ${pick ? `<section id="detail"><div class="head"><h2>${ym(pick.month)}에 생긴 손익</h2><button data-do="month" data-k="${pick.month}">닫기</button></div>${detail.length ? tradeList(detail) : '<p>확정된 손익이 없습니다.</p>'}</section>` : ''}${pc.matches ? byStock : ''}</div>
       <section><h2>${unit === '달' ? '월별' : '연도별'} 표</h2><p class="small">${unit === '달' ? '달을' : '해를'} 누르면 어떤 종목에서 생긴 손익인지 나옵니다.</p><div class="wide"><table><tr><th>${unit}</th><th class="n">합계</th><th class="n">판 손익</th><th class="n">배당금</th><th class="n">이자</th></tr>${[...ms].reverse().map((x) => `<tr aria-selected="${x === pick}"><td><button class="text" data-do="month" data-k="${x.month}">${dot(x.month)}</button></td><td class="n ${tone(x.total)}"><b>${sign(x.total)}</b></td><td class="n ${tone(x.pnl)}">${sign(x.pnl)}</td><td class="n">${won(x.dividend)}</td><td class="n">${sign(x.interest)}</td></tr>`).join('')}<tr><th>합계</th><td class="n"><b>${sign(p.total)}</b></td><td class="n">${sign(p.pnl)}</td><td class="n">${won(p.dividend)}</td><td class="n">${sign(p.interest)}</td></tr></table></div></section>
-      <section><details><summary>종목별 손익</summary><div class="wide"><table><tr><th>종목</th><th class="n">손익</th><th class="n">매도</th></tr>${L.byStock(l).map((x) => `<tr><td>${esc(x.name)}</td><td class="n ${tone(x.total)}">${sign(x.total)}</td><td class="n">${x.sells ? `${x.wins}/${x.sells - x.unknown} 이익` : ''}</td></tr>`).join('')}</table></div></details></section>`;
+      </div>${pc.matches ? '' : byStock}`;
   }
 
   /* ---------- 종목과 계좌 ---------- */
@@ -358,10 +368,10 @@
     const name = (h) => { const m = /^(.*) \((신용|담보대출)\)$/.exec(h.name); return m ? `${esc(m[1])} <span class="tag b">${m[2]}</span>` : esc(h.name || h.code); };
     return `<dl class="figs three">${fig('종목 평가금액', won(value), `${own.length}개`)}${fig('안 판 종목 손익', sign(gain), cost ? pct(gain / cost) : '', tone(gain))}${fig('신용으로 산 종목', lent.length ? won(add(lent, (h) => h.value)) : '없음', debt ? `빌린 돈 ${won(debt)}` : '')}</dl>
       <section><div class="bar"><h2>가진 종목</h2>${seg('sort', [['value', '금액순'], ['rate', '수익률순'], ['change', '오늘 등락순']], view.sort)}</div>
-      ${own.length ? `<ul class="rows">${sorted.map((h) => `<li><b>${name(h)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${isGold(h) ? 'g' : '주'}, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}${h.today === null ? '' : ` <span class="${tone(h.change)}">오늘 ${pct(h.change / 100)}</span>`}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)}<br>${pct(h.gain / h.cost)}`}</small></li>`).join('')}</ul>` : '<p class="soft">가진 종목이 없습니다.</p>'}</section>
+      ${own.length && pc.matches ? table(['종목', ...(view.account ? [] : ['계좌']), '#수량', '#평균 단가', '#지금 가격', '#오늘', '#평가금액', '#손익', '#수익률', '#비중'], sorted.map((h) => [[`<b>${name(h)}</b>`, ...(view.account ? [] : [esc(h.account)]), cnt(h.qty) + (isGold(h) ? 'g' : '주'), won(h.avg || 0), h.use ? won(h.use) : '시세 없음', h.today === null || !h.use ? '' : [pct(h.change / 100), tone(h.change)], h.value === null ? '' : `<b>${won(h.value)}</b>`, h.gain === null ? '' : [sign(h.gain), tone(h.gain)], h.gain === null ? '' : [pct(h.gain / h.cost), tone(h.gain)], h.value === null || !(value > 0) ? '' : (h.value / value * 100).toFixed(1) + '%']])) : own.length ? `<ul class="rows">${sorted.map((h) => `<li><b>${name(h)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${isGold(h) ? 'g' : '주'}, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}${h.today === null ? '' : ` <span class="${tone(h.change)}">오늘 ${pct(h.change / 100)}</span>`}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)}<br>${pct(h.gain / h.cost)}`}</small></li>`).join('')}</ul>` : '<p class="soft">가진 종목이 없습니다.</p>'}</section>
       ${coins.length ? `<section><h2>외화 현금</h2><ul class="rows">${coins.map((h) => `<li><b>${esc(h.name)}</b><b class="num">${h.value === null ? '' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${coin(h)}, 1${coin(h)}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</small></li>`).join('')}</ul></section>` : ''}
-      <section><h2>계좌</h2><ul class="rows">${list.map((x) => `<li><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small>${x.live.some(coin) ? '원화 현금' : '현금'} ${won(x.cash)}${x.debt ? `, 빌린 돈 ${won(x.debt)}` : ''}<br>${x.a.autoAt ? `iMac이 읽음 ${esc(x.a.autoAt.slice(5).replace('-', '/'))}` : '직접 적는 계좌'}${x.a.autoNote ? `<br>iMac 알림: ${esc(x.a.autoNote)}` : ''}</small><small class="num ${tone(x.today)}">오늘 ${sign(x.today)}</small>
-      <div class="row full"><button data-do="editAccount" data-name="${esc(x.a.name)}">고치기</button>${x.a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(x.a.name)}" data-fill="">입금과 매매 적기</button>`}</div></li>`).join('')}</ul><div class="row"><button data-do="editAccount" data-name="">계좌 만들기</button></div></section>`;
+      <section><h2>계좌</h2>${pc.matches ? table(['계좌', '#순자산', '#오늘', '#현금', '#빌린 돈', '자료', ''], list.map((x) => [[`<b>${esc(x.a.name)}</b>`, `<b>${won(x.total)}</b>`, [sign(x.today), tone(x.today)], won(x.cash), x.debt ? won(x.debt) : '없음', [(x.a.autoAt ? `iMac이 읽음 ${esc(x.a.autoAt.slice(5).replace('-', '/'))}` : '직접 적는 계좌') + (x.a.autoNote ? `<br>iMac 알림: ${esc(x.a.autoNote)}` : ''), 'note'], [`<button data-do="editAccount" data-name="${esc(x.a.name)}">고치기</button>${x.a.autoAt ? '' : ` <button data-do="editMoves" data-name="${esc(x.a.name)}" data-fill="">입금과 매매 적기</button>`}`, 'n']]])) : `<ul class="rows">${list.map((x) => `<li><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small>${x.live.some(coin) ? '원화 현금' : '현금'} ${won(x.cash)}${x.debt ? `, 빌린 돈 ${won(x.debt)}` : ''}<br>${x.a.autoAt ? `iMac이 읽음 ${esc(x.a.autoAt.slice(5).replace('-', '/'))}` : '직접 적는 계좌'}${x.a.autoNote ? `<br>iMac 알림: ${esc(x.a.autoNote)}` : ''}</small><small class="num ${tone(x.today)}">오늘 ${sign(x.today)}</small>
+      <div class="row full"><button data-do="editAccount" data-name="${esc(x.a.name)}">고치기</button>${x.a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(x.a.name)}" data-fill="">입금과 매매 적기</button>`}</div></li>`).join('')}</ul>`}<div class="row"><button data-do="editAccount" data-name="">계좌 만들기</button></div></section>`;
   }
 
   /* ---------- 자산 기록 ---------- */
@@ -372,15 +382,21 @@
     return `${data.history ? '' : `<p class="warnbox">순자산을 날마다 저장하려면 구글 시트의 스크립트를 새 판으로 바꿔야 합니다. 바꾼 날부터 쌓입니다.</p>`}
       ${years.length > 1 ? `<div class="bar"><label class="year"><span>기간</span><select data-view="year"><option value="">전체 기간</option>${years.map((y) => `<option value="${y}" ${y === view.year ? 'selected' : ''}>${y}년</option>`).join('')}</select></label></div>` : ''}
       ${!last ? '<section><p>이 기간의 순자산 기록이 없습니다.</p></section>' : `<dl class="figs">${fig(last === all.at(-1) ? '지금 순자산' : `${ym(last.month)} 말 순자산`, won(last.value))}${seen.length ? fig('늘어난 금액', sign(put + gain), `${dot(seen[0] === all[0] ? pts[0].date : seen[0].month)}부터`, tone(put + gain)) + fig('그중 새로 넣은 돈', sign(put)) + fig('그중 투자로 번 돈', sign(gain), '', tone(gain)) : ''}</dl>
-      ${seen.length ? `<section><h2>달마다 늘거나 준 이유</h2><div class="keys"><span style="--c:var(--s1)">넣은 돈</span><span style="--c:var(--s2)">투자 손익</span></div>${chart('why', (b) => columns(b, seen, (x) => [[x.put, 'var(--s1)'], [x.gain, 'var(--s2)']], `순자산이 ${sign(put + gain)} 바뀜`, (x) => `${ym(x.month)}<br>순자산 <b>${sign(x.put + x.gain)}</b><br>넣은 돈 ${sign(x.put)}<br>투자 손익 ${sign(x.gain)}`))}</section>` : ''}
+      <div class="two late">${seen.length ? `<section><h2>달마다 늘거나 준 이유</h2><div class="keys"><span style="--c:var(--s1)">넣은 돈</span><span style="--c:var(--s2)">투자 손익</span></div>${chart('why', (b) => columns(b, seen, (x) => [[x.put, 'var(--s1)'], [x.gain, 'var(--s2)']], `순자산이 ${sign(put + gain)} 바뀜`, (x) => `${ym(x.month)}<br>순자산 <b>${sign(x.put + x.gain)}</b><br>넣은 돈 ${sign(x.put)}<br>투자 손익 ${sign(x.gain)}`))}</section>` : ''}
       <section><h2>월말 자산 기록</h2>${seen.length || !data.history ? '' : '<p>오늘이 첫 기록입니다. 내일부터 늘고 준 이유가 함께 나옵니다.</p>'}<div class="wide"><table><tr><th>달</th><th class="n">순자산</th><th class="n">늘어난 금액</th><th class="n">증감률</th><th class="n">넣은 돈</th><th class="n">투자 손익</th><th class="n">1년 전보다</th></tr>${[...list].reverse().map((x) => { const before = all[at(x) - 1]?.value; return `<tr><td class="num">${dot(x.month)}</td><td class="n"><b>${won(x.value)}</b></td>${x.put === null ? '<td class="n">-</td><td class="n">-</td><td class="n">-</td><td class="n">-</td>' : `<td class="n ${tone(x.put + x.gain)}">${sign(x.put + x.gain)}</td><td class="n">${before > 0 ? pct(x.value / before - 1) : '-'}</td><td class="n">${sign(x.put)}</td><td class="n ${tone(x.gain)}">${sign(x.gain)}</td>`}<td class="n">${pace(x)}</td></tr>`; }).join('')}</table></div>
-      <p class="small" style="margin-top:12px">달마다 마지막으로 적힌 금액입니다. 넣은 돈은 입금에서 출금을 뺀 값이고, 나중에 더한 계좌는 처음 금액을 넣은 돈으로 셉니다. 주식을 다른 증권사에서 옮겨 오면 투자 손익에 섞일 수 있습니다.</p></section>`}`;
+      <p class="small" style="margin-top:12px">달마다 마지막으로 적힌 금액입니다. 넣은 돈은 입금에서 출금을 뺀 값이고, 나중에 더한 계좌는 처음 금액을 넣은 돈으로 셉니다. 주식을 다른 증권사에서 옮겨 오면 투자 손익에 섞일 수 있습니다.</p></section></div>`}`;
   }
 
   /* ---------- 매매 일지 ---------- */
   const tradeList = (l) => `<ul class="list">${l.map((t) => { const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t); return `<li><button class="item" data-do="editTrade" data-id="${esc(t.id)}"><span><span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span> <b>${esc(t.name || t.code || t.account)}</b></span><b class="num">${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>
     <small class="num">${dot(t.date)} ${esc(t.account)}${t.qty ? `<br>${cnt(t.qty)}주 × ${won(t.price)}` : ''}</small><small class="num ${t.pnl ? tone(t.pnl) : ''}">${flow ? { moved: '계좌 사이 이동', offer: '공모주 청약', cash: '' }[L.flowKind(t)] : t.pnl === undefined ? '' : t.pnl === null ? '손익 모름' : sign(t.pnl) + (t.rate === null ? '' : ` (${pct(t.rate)})`)}</small>
     ${t.memo ? `<span class="small" style="grid-column:1/3;text-align:left;color:var(--ink)">${esc(t.memo)}</span>` : ''}</button></li>`; }).join('')}</ul>`;
+  // 표의 한 줄. 줄 어디를 눌러도 고치는 창이 열리고, 이름은 키보드로도 누를 수 있다
+  const rowGo = (t) => `data-do="editTrade" data-id="${esc(t.id)}"`, rowName = (t) => `<button class="text" ${rowGo(t)}>${esc(t.name || t.code || '-')}</button>`;
+  const tradeTable = (l) => table(['날짜', '구분', '종목', '계좌', '#수량', '#단가', '#금액', '#손익', '#수익률', '메모'], l.map((t) => {
+    const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t), kind = flow ? { moved: '계좌 사이 이동', offer: '공모주 청약' }[L.flowKind(t)] || '' : '', c = t.pnl ? tone(t.pnl) : '';
+    return [[dot(t.date), `<span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span>`, rowName(t), esc(t.account), t.qty ? cnt(t.qty) + '주' : '', t.qty ? won(t.price) : '', `<b>${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>`, t.pnl === undefined || flow ? '' : t.pnl === null ? ['모름', 'soft'] : [sign(t.pnl), c], Number.isFinite(t.rate) && !flow ? [pct(t.rate), c] : '', [esc([kind, t.memo].filter(Boolean).join(', ')), 'note']], rowGo(t)];
+  }));
   function journal() {
     if (!ledger().length) return nothing();
     const every = inYear(rowsAll()), l = view.flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
@@ -388,7 +404,7 @@
     return `<div class="bar">${yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만']], view.flow || '')}
       ${view.flow ? `<dl class="figs three">${fig('더 넣은 돈', sign(f.cash.in - f.cash.out), '입금에서 출금을 뺌')}${fig('넣은 돈', won(f.cash.in))}${fig('뺀 돈', won(f.cash.out))}</dl>${aside(f.moved, '증권사 안의 내 계좌 사이에서 옮긴 돈(대체)')}${aside(f.offer, '공모주 청약에 넣고 돌려받은 돈')}`
         : `<dl class="figs">${fig('이익으로 판 횟수', `${s.wins} / ${sells.length}`, sells.length ? `${(s.wins / sells.length * 100).toFixed(0)}%` : '')}${fig('이익일 때 평균', sign(win), '', tone(win))}${fig('손실일 때 평균', sign(lose), '', tone(lose))}${fig('수수료와 세금', won(s.fee + s.tax))}</dl>`}
-      <section>${l.length ? tradeList(l.slice(0, view.limit)) : '<p>이 기간에는 기록이 없습니다.</p>'}${l.length > view.limit ? `<button data-do="more">더 보기 (${l.length - view.limit}건 남음)</button>` : ''}</section>`;
+      <section>${l.length ? (pc.matches ? tradeTable : tradeList)(l.slice(0, view.limit)) : '<p>이 기간에는 기록이 없습니다.</p>'}${l.length > view.limit ? `<button data-do="more">더 보기 (${l.length - view.limit}건 남음)</button>` : ''}</section>`;
   }
 
   /* ---------- 자동매매와 모의투자 ---------- */
@@ -424,20 +440,18 @@
 
   /* ---------- 연금 매수 ---------- */
   function pension() {
-    const list = picked().filter((a) => targets(a.name));
-    if (!list.length) return `<section><h2>먼저 목표 비중을 정해 주세요</h2><p>종목마다 목표 비중을 적어 두면, 이 화면에서 넣을 금액을 적고 계산하기를 눌러 무엇을 몇 주 살지 볼 수 있습니다. 목표에서 많이 벗어나면 팔 수량도 알려 드립니다.</p>
-      ${picked().map((a) => `<div class="row"><button data-do="editAccount" data-name="${esc(a.name)}">${esc(a.name)} 목표 비중 정하기</button></div>`).join('')}</section>`;
-    const rest = picked().filter((a) => !targets(a.name));
-    return list.map((a) => {
-      const { x, band, r } = plan(a), b = buying(a), o = r.orders, max = Math.max(.4, ...r.rows.flatMap((i) => [i.weight, i.target + band])), w = (v) => (v / max * 100).toFixed(2) + '%';
-      return `<section><div class="head"><h2>${esc(a.name)}</h2><button class="text" data-do="editAccount" data-name="${esc(a.name)}">목표 고치기</button></div><p class="num">${won(r.total)}, 현금 ${won(x.cash)}</p>
-      ${calcForm(a, b)}${b ? buyBox(a, b, band) : `<div class="orders"><h2>${r.errors.length ? '계산하려면 확인이 필요합니다' : o.length ? `주문 ${o.length}건이 필요합니다` : '비중은 그대로 두어도 됩니다'}</h2>
-      <p class="small">${r.errors.length ? esc(r.errors.join(' ')) : o.length ? `주문 뒤 현금 약 ${won(r.cashAfter)}.${o[0].side === '매도' && o[o.length - 1].side === '매수' ? ' 매도가 체결된 다음에 매수하세요.' : ''}` : `모두 목표에서 ${+(band * 100).toFixed(1)}%p 안에 있습니다.`}</p>
-      ${o.length ? `<ol>${o.map((i) => `<li><span class="tag ${i.side === '매도' ? 's' : 'b'}">${i.side}</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">약 ${won(i.amount)}</small></li>`).join('')}</ol>
-      <button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>` : ''}${a.autoAt ? '' : ` <button data-do="editMoves" data-name="${esc(a.name)}" data-fill="${o.length ? 1 : ''}">${o.length ? '주문한 대로 적기' : '입금과 매매 적기'}</button>`}</div>`}
-      ${r.rows.length ? `<h3>지금 비중</h3>${r.rows.map((i) => `<div style="margin:12px 0"><div class="item"><span>${esc(i.name)}</span><span class="num"><b>${(i.weight * 100).toFixed(1)}%</b> <small>목표 ${+(i.target * 100).toFixed(1)}%</small></span></div>
-      <div class="track tall"><i style="width:${w(i.weight)}"></i>${i.target ? `<em style="left:${w(Math.max(0, i.target - band))};width:${w(Math.min(i.target, band) + band)}"></em>` : ''}</div></div>`).join('')}<p class="small">세로줄 두 개 사이가 그대로 두어도 되는 범위입니다. 주문은 증권 앱에서 직접 하시면 됩니다.</p>` : ''}</section>`;
-    }).join('') + (rest.length ? `<section><h2>목표 비중이 없는 계좌</h2><p>목표 비중을 정하면 이 화면에서 살 수량을 계산할 수 있습니다.</p>${rest.map((a) => `<div class="row"><button data-do="editAccount" data-name="${esc(a.name)}">${esc(a.name)} 목표 비중 정하기</button></div>`).join('')}</section>` : '');
+    const saving = (a) => targets(a.name) || habit(a).type !== '일반' || /연금|IRP|퇴직/i.test(a.name), list = picked().filter(saving), rest = picked().filter((a) => !saving(a));
+    const ask = (a, main) => `<button class="${main ? 'main' : ''}" data-do="editAccount" data-name="${esc(a.name)}">${main ? '' : esc(a.name) + ' '}목표 비중 정하기</button>`;
+    return `${list.length ? '<p class="soft intro">넣은 금액을 적으면 목표 비중에 맞춰 몇 주씩 살지 계산합니다. 막대의 세로줄이 목표입니다.</p>' : ''}${list.map((a) => {
+      const set = targets(a.name), { x, band, r } = plan(a), b = set && buying(a), o = r.orders, items = itemsOf(a, x), sum = x.cash + add(items, (i) => i.price * i.qty), part = (i) => (sum > 0 ? i.price * i.qty / sum * 100 : 0);
+      const fix = `<div class="orders">${o.length ? `<p class="small">주문 뒤 현금 약 ${won(r.cashAfter)}.${o[0].side === '매도' && o.at(-1).side === '매수' ? ' 매도가 체결된 다음에 매수하세요.' : ''}</p><ol>${o.map((i) => `<li><span class="tag ${i.side === '매도' ? 's' : 'b'}">${i.side}</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">약 ${won(i.amount)}</small></li>`).join('')}</ol>
+        <div class="row"><button data-do="copy" data-text="${esc(o.map((i) => `${i.side} ${i.name} (${i.code}) ${cnt(i.qty)}주, 약 ${won(i.amount)}`).join('\n'))}">주문 목록 복사</button>${a.autoAt ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="1">주문한 대로 적기</button>`}</div>` : ''}</div>`;
+      return `<section class="two pension"><div><h2>${esc(a.name)} <span class="num soft">${won(x.total)}</span></h2>${items.length ? `<ul class="rows">${items.map((i) => `<li><b>${esc(i.name)}</b><span class="num"><b>${i.price ? part(i).toFixed(1) + '%' : '시세 없음'}</b>${set ? ` <small>목표 ${+(i.target * 100).toFixed(1)}%</small>` : ''}</span><div class="track"><i style="width:${Math.min(100, part(i)).toFixed(2)}%"></i>${i.target ? `<em style="left:${(i.target * 100).toFixed(2)}%"></em>` : ''}</div></li>`).join('')}</ul>` : '<p class="soft">아직 적은 종목이 없습니다.</p>'}</div>
+        <div>${set ? `${calcForm(a, b)}${b ? buyBox(a, b, band) : `<p class="small">지금 있는 현금 ${won(x.cash)}도 함께 씁니다.${habit(a).type === 'IRP' ? ' IRP는 위험자산을 70%까지만 삽니다.' : ''}</p>`}
+        ${r.errors.length ? (b ? '' : `<p class="warnbox">${esc(r.errors.join(' '))}</p>`) : o.length && !b ? `<details><summary>${r.rows.some((i) => i.over || i.under) ? `목표에서 ${+(band * 100).toFixed(1)}%p 넘게 벗어난 종목이 있습니다. ` : ''}지금 있는 돈으로 맞추는 주문 ${o.length}건 보기</summary>${fix}</details>` : ''}
+        <div class="row small-row"><button class="text" data-do="editAccount" data-name="${esc(a.name)}">목표 고치기</button>${a.autoAt ? '' : `<button class="text" data-do="editMoves" data-name="${esc(a.name)}" data-fill="">입금과 매매 적기</button>`}</div>`
+          : `<p>목표 비중을 아직 정하지 않았습니다. 정하면 막대에 목표 세로줄이 생기고, 여기서 살 수량을 계산할 수 있습니다.</p>${ask(a, true)}`}</div></section>`;
+    }).join('')}${rest.length ? `<section><h2>${list.length ? '다른 계좌도 목표 비중으로 관리하기' : '먼저 목표 비중을 정해 주세요'}</h2><p class="soft">목표 비중을 정하면 이 화면에서 살 수량을 계산할 수 있습니다.</p><div class="row">${rest.map((a) => ask(a)).join('')}</div></section>` : ''}`;
   }
 
   /* ---------- 모의투자 ---------- */
@@ -445,11 +459,11 @@
     const p = data.paper;
     if (!p) return `<section><h2>모의투자 결과가 아직 없습니다</h2><p>iMac 프로그램을 설정하면 매일 저녁 모의투자가 끝난 뒤 결과가 여기로 옵니다.</p></section>`;
     const rank = [...p.books].sort((a, b) => b.value - a.value);
-    return `<section><h2>모의투자 비교</h2><p class="soft">가짜 돈 ${won(p.capital)}씩${p.last ? `, ${esc(p.last.replace(/-/g, '.'))}까지` : ''}</p><ul class="list">${rank.map((b, i) => `<li><details style="border:0;padding:0"><summary style="font-weight:400;list-style:none"><div class="item"><span>${i + 1}위 <b>${esc(b.name)}</b></span><b class="num">${won(b.value)}</b>
+    return `<div class="two"><section><h2>모의투자 비교</h2><p class="soft">가짜 돈 ${won(p.capital)}씩${p.last ? `, ${esc(p.last.replace(/-/g, '.'))}까지` : ''}</p><ul class="list">${rank.map((b, i) => `<li><details style="border:0;padding:0"><summary style="font-weight:400;list-style:none"><div class="item"><span>${i + 1}위 <b>${esc(b.name)}</b></span><b class="num">${won(b.value)}</b>
       <small>${esc(b.group)}, 최대 하락 ${(b.drop * 100).toFixed(1)}%</small><small class="num ${tone(b.value / p.capital - 1)}">${pct(b.value / p.capital - 1, 2)}</small></div></summary>
       <p class="small" style="margin-top:8px">${b.halted ? '손실 한도에 닿아 새 매수를 멈췄습니다. ' : ''}${b.trades ? `끝난 매매 ${b.trades}번 중 ${b.wins}번 이익. ` : ''}현금 ${won(b.cash)}</p>
       ${b.held.length ? `<table>${b.held.map(([n, q, v]) => `<tr><td>${esc(n)}</td><td class="n">${cnt(q)}주</td><td class="n">${won(v)}</td></tr>`).join('')}</table>` : ''}</details></li>`).join('')}</ul></section>
-      <section><h2>모의투자에서 사고판 기록</h2>${p.log.length ? `<ul class="list">${p.log.slice(0, 40).map((t) => `<li><div class="item"><span>${esc(t.name)} ${esc(t.kind)}</span><span class="num">${cnt(t.qty)}주 × ${won(t.price)}</span><small>${esc(t.date.replace(/-/g, '.'))} ${esc(t.book)}</small><span></span></div></li>`).join('')}</ul>` : '<p>아직 없습니다. 첫 매매는 규칙에 맞는 날부터 기록됩니다.</p>'}</section>`;
+      <section><h2>모의투자에서 사고판 기록</h2>${p.log.length ? `<ul class="list">${p.log.slice(0, 40).map((t) => `<li><div class="item"><span>${esc(t.name)} ${esc(t.kind)}</span><span class="num">${cnt(t.qty)}주 × ${won(t.price)}</span><small>${esc(t.date.replace(/-/g, '.'))} ${esc(t.book)}</small><span></span></div></li>`).join('')}</ul>` : '<p>아직 없습니다. 첫 매매는 규칙에 맞는 날부터 기록됩니다.</p>'}</section></div>`;
   }
 
   /* ---------- 창 ---------- */
