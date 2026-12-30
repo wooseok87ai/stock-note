@@ -31,14 +31,15 @@ from nhplug import NhplugError, call, load_env, status_of
 HOME = Path.home() / "StockData"
 AGENT = "local.stockdata.note"
 TRADES, ASSETS, BALANCE = "/common/inquiry/v1/totalTransaction", "/krstock/inquiry/v1/assetStatus", "/krstock/inquiry/v1/balance"
-OVERSEAS = "/gbstock/inquiry/v1/balance"
-# 이 프로그램이 부를 수 있는 주소는 조회용 다섯 개뿐이다.
-ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS}
+OVERSEAS, DAILY = "/gbstock/inquiry/v1/balance", "/gbstock/inquiry/v1/dailyTransaction"
+# 이 프로그램이 부를 수 있는 주소는 조회용 여섯 개뿐이다.
+ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS, DAILY}
 NATIONS = {"200": ("미국", "USD"), "070": ("일본", "JPY"), "120": ("홍콩", "HKD"), "160": ("상해", "CNY"), "170": ("심천", "CNY")}
 CURRENCIES = {"USD": "달러", "JPY": "엔", "HKD": "홍콩달러", "CNY": "위안", "EUR": "유로", "GBP": "파운드"}
 FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
 READ_VERSION = 7           # 거래를 읽는 방법이 바뀌면 올린다. 한 번은 처음 날짜부터 다시 읽는다
 DEBT = "신용으로 빌린 돈"    # 앱(app.js)은 수량이 음수인 줄을 빚으로 본다
+PAST_VERSION = 1           # 과거 순자산을 추정하는 방법이 바뀌면 올린다. 한 번 계산하면 past.json에 두고 다시 쓴다
 OVERLAP_DAYS = 14          # 늦게 확정되는 거래를 위해 최근 2주는 매번 다시 읽는다
 KOSPI = "069500"
 
@@ -500,6 +501,80 @@ def read_paper(home: Path) -> dict | None:
     return {"capital": paper.CAPITAL, "last": day(last[0]) if last else "", "books": books, "log": log, "market": closes}
 
 
+# ---------------------------------------------------------------- 과거의 순자산 (추정)
+
+def estimate(a: dict, today: date) -> list[list]:
+    """계좌 하나의 금요일과 월말 순자산 [["230106", 금액], …]. 과거 기록이 없으면 비어 있다."""
+    import past
+    no, rows, to, start = a["no"], [], today, date.fromisoformat(a["since"])
+    while to >= start:
+        since = max(start, to - timedelta(days=364))
+        rows = [r for p in ask(TRADES, trade_body(no, since, to)) for r in (p.get("Output_0") or [])] + rows
+        to = since - timedelta(days=1)
+    if not rows:
+        return []
+    first, trades, rates, ends = day(rows[0].get("trd_dt")), [], {}, {}
+    if any(not won(r.get("cur_cd")) for r in rows):
+        rates["USD"] = fetch_rates("USD", date.fromisoformat(first) - timedelta(days=10), today)
+        since = date.fromisoformat(first)
+        while since <= today:
+            to = min(today, since + timedelta(days=89))
+            trades += [r for p in ask(DAILY, {"act_no": no, "iqr_sta_dt": since.strftime("%Y%m%d"), "iqr_end_dt": to.strftime("%Y%m%d"), "act_trd_cfc_cd": "00", "iem_mlf_cd": "00001"})
+                       for r in (p.get("Output_0") or [])]
+            since = to + timedelta(days=1)
+        ends = past.fx_ends(trades, num, day)
+    known = sorted(rates.get("USD", {}))
+    got = past.replay(rows, num, day, won, ends, lambda d: past.near(rates.get("USD", {}), known, d))
+    pages = ask(ASSETS, asset_body(no))
+    names = {past.key_of(r): str(r.get("tck_iem_cd") or "").strip() for p in pages for r in (p.get("Output_1") or [])}
+    codes = {k for _, s in got["days"] for k in s["qty"]} | {s[2] for s in got["splits"]}
+    books = {k: past.prices(k, first, names.get(k, "")) for k in sorted(codes)}
+    if codes and not any(books.values()):
+        raise SyncError("과거 시세를 하나도 받지 못했습니다")
+    out = past.worth(got, past.fridays(first, today.isoformat()), books, rates)
+    net = num(next((p["Output_0"] for p in reversed(pages) if p.get("Output_0")), {}).get("nas_amt"))
+    print(f"{a['name']}: 과거 순자산 추정 {len(out)}개 ({first}부터)" + (f", 오늘 추정은 증권사 순자산보다 {(out[-1]['value'] / net - 1) * 100:+.2f}%" if net else "")
+          + f", 종가를 못 찾은 종목 {sum(not b for b in books.values())}/{len(books)}개, 거래 가격으로 대신한 비율은 많아야 {max(x['guess'] for x in out) * 100:.1f}%")
+    return [[x["date"][2:].replace("-", ""), round(x["value"])] for x in out]
+
+
+def read_past(home: Path, conf: dict, today: date) -> dict:
+    """계좌별 과거 순자산. 처음 한 번만 계산해 past.json에 두고, 읽는 방법이나 계좌가 바뀌면 다시 한다."""
+    path = home / "past.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        saved = {}
+    if saved.get("version") != PAST_VERSION:
+        saved = {"version": PAST_VERSION, "accounts": {}}
+    out, changed = {}, False
+    for a in conf["accounts"]:
+        old = saved["accounts"].get(a["name"])
+        if not old or old["since"] != a["since"]:
+            try:
+                old = saved["accounts"][a["name"]] = {"since": a["since"], "rows": estimate(a, today)}
+                changed = True
+            except Exception as e:             # 추정하지 못해도 거래와 잔고는 보낸다
+                print(f"{a['name']}: 과거 순자산을 추정하지 못했습니다: {type(e).__name__}: {str(e).replace(a['no'], '****')[:150]}")
+                continue
+        out[a["name"]] = old["rows"]
+    if changed:
+        temp = home / "past.tmp"
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            json.dump(saved, f, ensure_ascii=False)
+        os.replace(temp, path)
+    return out
+
+
+def fit(paper: dict, past: dict) -> dict:
+    """시트 한 칸에 들어가게 한다(5만 자까지). 길면 과거 순자산을 월말만 남기고, 그래도 길면 뺀다."""
+    size = lambda p: len(json.dumps(p, ensure_ascii=False, separators=(",", ":")))
+    full = {**paper, "past": past}
+    if size(full) > 45000:
+        full["past"] = {k: [x for x, y in zip(rows, rows[1:] + [["", 0]]) if x[0][:4] != y[0][:4]] for k, rows in past.items()}
+    return full if size(full) <= 48000 else paper
+
+
 # ---------------------------------------------------------------- 보내기와 설정
 
 def send(conf: dict, body: dict) -> dict:
@@ -757,6 +832,8 @@ def cmd_run(args) -> int:
     except Exception as e:                     # 모의투자 판이 바뀌어도 거래와 잔고는 보낸다
         paper, failed = None, True
         print(f"모의투자 결과를 읽지 못했습니다: {type(e).__name__}: {e}")
+    if paper and (past := read_past(args.home, conf, today)):    # 모의투자 결과와 같은 칸에 넣어 시트 스크립트를 바꾸지 않아도 되게 한다
+        paper = fit(paper, past)
     out = send(conf, {"action": "sync", "accounts": accounts, "paper": paper})
     for a, item in zip(conf["accounts"], accounts):
         if "trades" in item:

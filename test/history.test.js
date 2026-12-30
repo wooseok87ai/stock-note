@@ -43,3 +43,11 @@ test('원금은 기준일 뒤의 입출금만 더하고 다른 계좌는 세지 
   assert.equal(require('../lib/history.js').principal(1000, '2026-12-30', l, '연금'), 1400);
   assert.equal(require('../lib/history.js').principal(1000, '2027-03-01', l, '연금'), 1000);
 });
+
+test('추정한 과거는 계좌마다 실제 기록이 시작되기 전까지만 쓰고 표시를 남긴다', () => {
+  const book = { a: [['261225', 10], ['261230', 11]], b: [['261225', 5]] };
+  assert.deepEqual(H.past(book, new Map([['a', '2026-12-30']]), '2026-12-31'), [{ date: '2026-12-25', account: 'a', value: 10 }, { date: '2026-12-25', account: 'b', value: 5 }]);
+  assert.deepEqual(H.past(null, new Map(), '2026-12-31'), []);
+  const m = H.monthly([{ date: '2026-11-30', value: 1, guess: true }, { date: '2026-12-25', value: 2, guess: true }, { date: '2026-12-30', value: 3 }]);
+  assert.deepEqual(m.map((x) => !!x.guess), [true, false]);
+});
