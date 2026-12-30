@@ -571,7 +571,7 @@
       <div class="grid"><label class="full">계좌 이름 (계좌번호는 쓰지 마세요)<input name="account" value="${esc(a.name)}" required maxlength="20" ${a.autoAt ? 'readonly' : ''}></label><label>현금(원)<input name="cash" inputmode="numeric" value="${val(a.cash)}"></label><label>허용 폭(%p)<input name="band" inputmode="decimal" value="${val(a.band)}"></label>
       <label class="full">계좌 종류<select name="type" data-type>${KINDS.map((k) => `<option ${k === m.type ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>지금까지 넣은 원금(원, 비워도 됨)<input name="paid" inputmode="numeric" value="${val(m.paid || '')}"></label><label>원금 기준일 (이날까지 넣은 돈)<input name="paidAt" type="date" value="${m.paidAt || today()}"></label></div>
-      <h3>가진 종목</h3><div id="rows">${held.map((h) => row(h, m.type === 'IRP' ? m.safe.includes(h.code || h.name) : undefined)).join('')}</div><div class="row"><button type="button" data-do="addRow">종목 더하기</button><button type="button" data-do="four">ETF 4개 넣기 (25%씩, IRP는 위험 70%)</button>${name && data.trades.some((t) => t.account === name) && !a.autoAt ? '<button type="button" data-do="fromTrades">거래 기록으로 수량 채우기</button>' : ''}</div>
+      <h3>가진 종목</h3><div id="rows">${held.map((h) => row(h, m.type === 'IRP' ? m.safe.includes(h.code || h.name) : undefined)).join('')}</div><div class="row"><button type="button" data-do="addRow">종목 더하기</button><button type="button" data-do="four">ETF 4개 넣기 (25%씩, IRP는 위험 70%)</button>${name && data.trades.some((t) => t.account === name) && !a.autoAt && !held.some((h) => h.qty > 0) ? '<button type="button" data-do="fromTrades">거래 기록으로 수량 채우기</button>' : ''}</div>
       <details><summary>종목과 비중을 한꺼번에 붙여넣기</summary><textarea name="paste" placeholder="102110 TIGER 200 25%&#10;426020 TIME 미국S&amp;P500액티브 25%"></textarea><button type="button" data-do="pasteRows">채우기</button></details>
       ${foot('저장', name ? '<button type="button" class="bad text" data-do="dropAccount">계좌 지우기</button>' : '')}</form>`);
   }
@@ -694,10 +694,10 @@
   /* ---------- 거래내역 넣기 ---------- */
   function importStart() {
     if (!data.accounts.length) { editAccount(''); $('.msg', dialog).textContent = '거래를 넣을 계좌를 먼저 만들어 주세요.'; return; }
-    open(`<form data-form="importRead"><h2>거래내역 넣기</h2><label>어느 계좌의 거래인가요?<select name="account">${data.accounts.map((a) => `<option>${esc(a.name)}</option>`).join('')}</select></label>
+    open(`<form data-form="importRead"><h2>거래내역 넣기</h2><label>어느 계좌의 거래인가요? (파일에 계좌 칸이 있으면 그것을 따릅니다)<select name="account">${data.accounts.map((a) => `<option>${esc(a.name)}</option>`).join('')}</select></label>
       <div class="row"></div><label>나무증권에서 받은 파일 (엑셀, CSV)<input type="file" name="file" accept=".xlsx,.xls,.csv,.txt"></label>
       <div class="row"></div><label>또는 표를 복사해 붙여넣기<textarea name="text" placeholder="거래일자, 구분, 종목명 같은 머리글 줄까지 함께 붙여넣어 주세요"></textarea></label>
-      <p class="small">파일은 이 휴대폰 안에서만 읽습니다. 계좌번호와 입출금 상대 이름은 저장하지 않습니다.</p>${foot('읽기')}</form>`);
+      <p class="small">파일은 이 기기 안에서만 읽습니다. 계좌번호와 입출금 상대 이름은 저장하지 않습니다.</p>${foot('읽기')}</form>`);
   }
   const script = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('엑셀을 읽는 도구를 받지 못했습니다. 인터넷 연결을 확인해 주세요.')); document.head.append(s); });
   async function importRead(form) {
@@ -711,15 +711,17 @@
     } else if (text.trim()) { const table = I.fromText(text); got = { table, found: I.detect(table) }; }
     else throw new Error('파일을 고르거나 표를 붙여넣어 주세요.');
     if (!got.found) throw new Error('거래일자, 거래구분, 종목명 같은 머리글을 찾지 못했습니다. 주식 거래내역 파일이 맞는지 확인해 주세요.');
-    pending = { ...got, account: f.get('account') };
+    const from = I.accountsIn(got.table, got.found);
+    // 계좌 칸이 있고 계좌가 여럿이면 하나씩 짝을 지어 한 번에 넣는다
+    pending = { ...got, account: f.get('account'), pairs: from.length > 1 ? new Map(from.map((x) => [x, data.accounts.find((a) => a.name.replace(/\s/g, '') === x.replace(/\s/g, ''))?.name || ''])) : null };
     importPreview();
   }
   function importPreview() {
-    const { table, found, account: name } = pending, r = I.parse(table, found, name), from = data.accounts.find((a) => a.name === name)?.autoFrom;
-    const usable = from ? r.trades.filter((t) => t.date < from) : r.trades, fresh = L.onlyNew(data.trades, usable), s = r.skipped, days = fresh.map((t) => t.date).sort();
+    const { table, found, account: name, pairs } = pending, r = I.parse(table, found, pairs ? (x) => pairs.get(x) || '' : name), froms = new Map(data.accounts.map((a) => [a.name, a.autoFrom]));
+    const usable = r.trades.filter((t) => !froms.get(t.account) || t.date < froms.get(t.account)), fresh = L.onlyNew(data.trades, usable), s = r.skipped, days = fresh.map((t) => t.date).sort();
     pending.fresh = fresh;
-    const lines = [[r.trades.length - usable.length, `건은 iMac이 자동으로 읽는 기간(${from}부터)이라 뺐습니다`], [usable.length - fresh.length, '건은 이미 있어 뺐습니다'], [s.cancelled, '건은 취소나 정정이라 뺐습니다'], [s.foreign, '건은 원화가 아니라 뺐습니다'], [s.empty, '건은 수량이나 금액이 없어 뺐습니다'], [fresh.filter((t) => t.type === '기타').length, '건은 종류를 몰라 "기타"로 넣습니다'], [fresh.filter((t) => ['매수', '매도'].includes(t.type) && !(t.price > 0)).length, '건은 단가가 비어 있습니다']].filter((l) => l[0]);
-    open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}, ${esc(name)}</p>` : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
+    const lines = [[r.trades.length - usable.length, '건은 iMac이 자동으로 읽는 기간이라 뺐습니다'], [s.other, '건은 넣을 계좌를 고르지 않아 뺐습니다'], [usable.length - fresh.length, '건은 이미 있어 뺐습니다'], [s.cancelled, '건은 취소나 정정이라 뺐습니다'], [s.foreign, '건은 원화가 아니라 뺐습니다'], [s.empty, '건은 수량이나 금액이 없어 뺐습니다'], [fresh.filter((t) => t.type === '기타').length, '건은 종류를 몰라 "기타"로 넣습니다'], [fresh.filter((t) => ['매수', '매도'].includes(t.type) && !(t.price > 0)).length, '건은 단가가 비어 있습니다']].filter((l) => l[0]);
+    open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}${pairs ? '' : `, ${esc(name)}`}</p>` : ''}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
       <div class="wide"><table><tr><th>날짜</th><th>구분</th><th>종목</th><th class="n">수량</th><th class="n">단가</th><th class="n">비용</th></tr>${fresh.slice(-8).reverse().map((t) => `<tr><td class="num">${t.date.slice(2).replace(/-/g, '.')}</td><td>${t.type}</td><td>${esc(t.name || t.code)}</td><td class="n">${t.qty ? cnt(t.qty) : ''}</td><td class="n">${t.qty ? cnt(Math.round(t.price)) : won(t.amount)}</td><td class="n">${cnt(Math.round(t.fee + t.tax))}</td></tr>`).join('')}</table></div>
       <details><summary>칸이 잘못 읽혔으면 고치기</summary><div class="grid">${Object.keys(I.LABELS).map((k) => `<label>${I.LABELS[k]}<select data-map="${k}"><option value="">없음</option>${found.header.map((h, i) => (h ? `<option value="${i}" ${found.map[k]?.[0] === i ? 'selected' : ''}>${esc(h)}</option>` : '')).join('')}</select></label>`).join('')}</div></details>
       ${fresh.length ? foot(`${fresh.length}건 넣기`) : '<div class="row"><button type="button" data-do="close">닫기</button></div>'}</form>`);
@@ -795,6 +797,7 @@
     const t = e.target;
     if (t.dataset.view) { view[t.dataset.view] = t.value; view.month = ''; view.limit = 60; render(); }
     if (t.dataset.type !== undefined) t.form.dataset.kind = t.value;
+    if (t.dataset.pair !== undefined) { pending.pairs.set(t.dataset.pair, t.value); importPreview(); }
     if (t.dataset.map) { if (t.value === '') delete pending.found.map[t.dataset.map]; else pending.found.map[t.dataset.map] = [+t.value]; importPreview(); $('details', dialog).open = true; }
   });
   $('#refresh').onclick = refresh; dialog.addEventListener('click', (e) => { if (e.target.closest('a')) dialog.close(); });

@@ -60,3 +60,12 @@ test('붙여넣은 글의 가격은 버린다', () => {
   assert.deepEqual(I.targets('446720\tSOL 미국배당다우존스\t₩13,480\t20%\n200250\tKIWOOM 인도Nifty50(합성)\t₩22,325\t10%'),
     [{ code: '446720', name: 'SOL 미국배당다우존스', target: 20 }, { code: '200250', name: 'KIWOOM 인도Nifty50(합성)', target: 10 }]);
 });
+
+test('계좌 칸이 있는 표는 계좌마다 나누어 읽고, 고르지 않은 계좌는 뺀다', () => {
+  const table = I.fromText('거래일자\t계좌\t거래구분\t종목코드\t종목명\t수량\t단가\t일지 메모\n2025-01-02\t가\t매수\t005930\t삼성전자\t3\t100\t옛 기록\n2025-01-03\t나\t매도\t005930\t삼성전자\t1\t110\t\n2025-01-04\t다\t매수\t005930\t삼성전자\t1\t110\t'), found = I.detect(table);
+  assert.deepEqual(I.accountsIn(table, found), ['가', '나', '다']);
+  const r = I.parse(table, found, (x) => ({ 가: 'A', 나: 'B' }[x] || ''));
+  assert.deepEqual(r.trades.map((t) => [t.account, t.type, t.qty, t.memo]), [['A', '매수', 3, '옛 기록'], ['B', '매도', 1, '']]);
+  assert.equal(r.skipped.other, 1);
+  assert.equal(I.parse(table, found, '한 계좌').trades.length, 3);
+});
