@@ -73,3 +73,12 @@ def test_a_split_after_everything_was_sold_is_undone():
     got["splits"], book = [], {"US1": {"2026-01-06": 1.0, "2026-01-20": 1.2, "2026-02-06": 1.1}}
     w = past.worth(got, ["2026-01-20"], book, {"USD": {"2026-01-20": 1000.0}}, cuts)[0]
     assert round(w["value"]) == 12000 and w["moved"] == ["US1"]
+
+
+def test_extra_past_adds_only_new_accounts(tmp_path):
+    import note_sync
+    assert note_sync.extra_past(tmp_path, {"가": [["230106", 1]]}) == {"가": [["230106", 1]]}      # 파일이 없으면 그대로
+    (tmp_path / "past_more.json").write_text('{"가": [["230106", 9]], "연금": [["230113", 5]], "틀림": [["2023-01-13", 5]]}', encoding="utf-8")
+    assert note_sync.extra_past(tmp_path, {"가": [["230106", 1]]}) == {"가": [["230106", 1]], "연금": [["230113", 5]]}
+    (tmp_path / "past_more.json").write_text("깨짐", encoding="utf-8")
+    assert note_sync.extra_past(tmp_path, {}) == {}

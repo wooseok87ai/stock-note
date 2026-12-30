@@ -564,7 +564,20 @@ def read_past(home: Path, conf: dict, today: date) -> dict:
         with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
             json.dump(saved, f, ensure_ascii=False)
         os.replace(temp, path)
-    return out
+    return extra_past(home, out)
+
+
+def extra_past(home: Path, out: dict) -> dict:
+    """증권사 API로 읽을 수 없는 계좌(연금)는 거래내역 파일로 미리 계산해 past_more.json에 둔 것을 더한다. {계좌 이름: [["230106", 금액], …]}"""
+    try:
+        more = json.loads((home / "past_more.json").read_text(encoding="utf-8"))
+        good = {k: v for k, v in more.items() if k not in out and all(re.fullmatch(r"\d{6}", d) and isinstance(n, int) for d, n in v)}
+    except FileNotFoundError:
+        return out
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        print(f"연금 과거 순자산 파일을 읽지 못했습니다: {type(e).__name__}")
+        return out
+    return {**out, **good}
 
 
 def fit(paper: dict, past: dict) -> dict:
