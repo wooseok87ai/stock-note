@@ -19,7 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -33,6 +33,9 @@ LATE = timedelta(minutes=6)      # 예정된 확인이 이만큼 지나도 안 �
 BUNDLES = {"semi": ("반도체", "SOXX", ("SOXX", "SOXL"), "split"), "nasdaq": ("나스닥", "QQQ", ("QQQM", "QLD"), "nasdaq:split"), "sp": ("S&P500", "SPY", ("SPYM", "SSO"), "sp:split")}
 PARK = "SGOV"             # 쉬는 달러를 넣어 두는 초단기 국채 ETF. 사고파는 신호가 없다
 PRICE_EVERY = 600         # 가진 ETF의 시세를 새로 받는 간격(초)
+DIV_EVERY = 6 * 3600      # 분배금 발표를 새로 받는 간격(초)
+UNTAXED = {PARK}          # 미국에서 배당세를 떼지 않는 종목. 실제 입금 기록으로 확인한 것은 미국 국채 ETF뿐이다
+TAX = 0.15                # 나머지 ETF의 분배금에서 미국이 떼는 세금
 FEE = 0.001               # 매매 프로그램의 장부와 같은 수수료
 
 
@@ -58,6 +61,8 @@ def read_book(path: Path) -> dict | None:
     try:
         meta = {k: json.loads(v) for k, v in db.execute("SELECT key, value FROM meta")}
         rows = db.execute("SELECT id, day, side, code, qty, filled, amount, status, no, note FROM orders ORDER BY id").fetchall()
+        # 매매 프로그램이 장부에 적은 분배금. 옛 장부에는 이 표가 없다
+        income = {(c, ex): float(a) for c, ex, a in db.execute("SELECT code, ex, amount FROM income")} if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='income'").fetchone() else {}
     finally:
         db.close()
     held, cash = {}, float(meta.get("capital") or 0)
@@ -76,8 +81,10 @@ def read_book(path: Path) -> dict | None:
                             "codes": [[c, held.get(c, {"qty": 0})["qty"]] for c in codes]})
     return {"capital": meta.get("capital"), "bundles": bundles, "park": bool(meta.get("park")), "cash": round(cash, 2), "asking": meta.get("asking") or 0, "closing": bool(meta.get("closing")),
             "held": [{"code": c, "qty": h["qty"], "avg": round(h["cost"] / h["qty"], 2)} for c, h in held.items() if h["qty"] > 0],
+            "income": income,
             "unknown": sum(r[7] == "sending" or r[7] == "sent" and not r[8] for r in rows),
             "fills": [[r[0], r[5], round(r[6], 2)] for r in rows if r[5]],
+            "moves": [[f"{r[1][:4]}-{r[1][4:6]}-{r[1][6:]}", r[3], r[5] if r[2] == "buy" else -r[5]] for r in rows if r[5]],
             "orders": [{"day": f"{r[1][:4]}-{r[1][4:6]}-{r[1][6:]}", "side": r[2], "code": r[3], "qty": r[4], "filled": r[5],
                         "price": round(r[6] / r[5], 2) if r[5] else 0, "status": r[7], "note": hide(r[9])[:80]} for r in rows[:-11:-1]]}
 
@@ -121,7 +128,7 @@ def last_words(log: Path) -> str:
     return "\n".join(hide(s) for s in [re.sub(r"^\[.*?\] ", "", lines[at]), *more])
 
 
-def look(bot: Path, now: datetime, agent: Path | None = None) -> dict:
+def look(bot: Path, now: datetime, agent: Path | None = None, known: dict | None = None) -> dict:
     """앱에 보낼 상태. state는 on(도는 중), warn(살펴볼 것 있음), stop(정지), off(실제 주문 꺼짐)."""
     agent = agent or Path.home() / "Library" / "LaunchAgents" / f"{BOT_AGENT}.plist"
     conf, seen, out = read_json(bot / "trade.json"), bot / "seen.json", {"warn": [], "canStart": False}
@@ -148,6 +155,8 @@ def look(bot: Path, now: datetime, agent: Path | None = None) -> dict:
         if book["unknown"]:
             out["warn"].append(f"결과를 모르는 주문이 {book['unknown']}건 있습니다. 증권 앱에서 확인해 주세요.")
         out |= {k: book[k] for k in ("capital", "cash", "held", "orders", "bundles", "park")}
+        if known is not None or book["income"]:
+            out["dividends"] = dividends(book["moves"], known or {}, book["income"])
     out["state"] = "off" if not real else "stop" if reason is not None else "warn" if out["warn"] else "on"
     out["reason"] = hide(reason)
     out["canStart"] = out["state"] == "stop" and reason in (BY_APP, BY_HAND) and bool(book) and not book["unknown"]
@@ -173,6 +182,42 @@ def fetch_prices(codes: list[str]) -> dict[str, float]:
         except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
             break                               # 막혔으면 나머지도 기다리지 않는다. 앱은 산 가격으로 계산한다
     return out
+
+
+def fetch_dividends(moves: list, known: dict) -> dict:
+    """산 적이 있는 ETF의 1주당 분배금 {종목: {권리락일: 달러}}. 한 번 받은 값은 바꾸지 않는다(나중에 주식이 나뉘면 야후가 옛 값을 고친다)."""
+    out, first = {c: dict(v) for c, v in known.items()}, {}
+    for day, code, _ in moves:
+        first[code] = min(day, first.get(code, day))
+    for code, day in first.items():
+        start = int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp())
+        res = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{code}", timeout=8, headers={"User-Agent": "Mozilla/5.0"},
+                           params={"period1": start, "period2": int(time.time()) + 86400, "interval": "1d", "events": "div"})
+        res.raise_for_status()
+        for v in (res.json()["chart"]["result"][0].get("events") or {}).get("dividends", {}).values():
+            if float(v["amount"]) > 0:
+                out.setdefault(code, {}).setdefault(f"{datetime.fromtimestamp(v['date'], timezone.utc):%Y-%m-%d}", float(v["amount"]))
+    return out
+
+
+def dividends(moves: list, known: dict, booked: dict = {}) -> dict:
+    """장부의 수량으로 계산한 세금 뺀 분배금(달러). 권리락일 전날까지 산 주식만 받는다. all은 모두 더한 것, now는 지금 가진 종목이 이번에 사서 받은 것.
+    매매 프로그램이 이미 장부에 적은 것(booked)은 그 금액을 써서 두 번 더하지 않는다. 같은 계좌에 사용자가 따로 산 주식이 있어도 섞이지 않게, 입금 기록이 아니라 매매 프로그램의 장부로 센다."""
+    total, now = 0.0, {}
+    for code in sorted({*known, *(c for c, _ in booked)}):
+        paid = {**{ex: 0.0 for c, ex in booked if c == code}, **known.get(code, {})}
+        qty, run = 0, 0.0
+        # 같은 날이면 분배금이 먼저다. 그날 산 것은 못 받고, 그날 판 것은 받는다
+        for day, kind, n in sorted([(d, 0, a) for d, a in paid.items()] + [(d, 1, q) for d, c, q in moves if c == code], key=lambda x: x[:2]):
+            if kind:
+                qty += n
+                run = run if qty > 0 else 0.0
+            elif qty > 0 or (code, day) in booked:
+                got = booked.get((code, day), qty * n * (1 if code in UNTAXED else 1 - TAX))
+                total, run = total + got, run + got
+        if qty > 0 and run:
+            now[code] = round(run, 2)
+    return {"all": round(total, 2), "now": now}
 
 
 def stop_reason(bot: Path) -> str | None:
@@ -270,12 +315,13 @@ def turn(home: Path, memory: dict, now: datetime) -> dict:
     """한 번 살피고 보내고 따른다. 바뀐 기억을 돌려준다."""
     bot = home / "soxx"
     prices = {"prices": memory.get("prices") or {}}
-    out = post(home, {**look(bot, now), **prices, "done": memory.get("done") or {}})
+    known = memory.get("dividends")
+    out = post(home, {**look(bot, now, known=known), **prices, "done": memory.get("done") or {}})
     done = obey(bot, out.get("command"), memory.get("done") or {})
     if done != memory.get("done"):
         memory = {**memory, "done": done}
         save(home, memory)                      # 보내다 실패해도 같은 요청을 다시 하지 않게 먼저 적는다
-        post(home, {**look(bot, now), **prices, "done": done})
+        post(home, {**look(bot, now, known=known), **prices, "done": done})
     return memory
 
 
@@ -293,6 +339,7 @@ def cmd_watch(args) -> int:
             print("이미 돌고 있습니다.")
             return 0
         memory, trouble, asked = read_json(args.home / "botlink.json"), None, (0.0, [])
+        checked, owned = None, None
         while True:
             now = datetime.now()
             try:
@@ -303,6 +350,14 @@ def cmd_watch(args) -> int:
                 if codes != asked[1] or time.monotonic() - asked[0] >= PRICE_EVERY:      # 새 종목을 사면 바로, 아니면 10분마다
                     asked = (time.monotonic(), codes)
                     memory = {**memory, "prices": fetch_prices(codes)}
+                ever = sorted({m[1] for m in book["moves"]}) if book else []
+                if ever and (checked is None or ever != owned or time.monotonic() - checked >= DIV_EVERY):
+                    checked, owned = time.monotonic(), ever
+                    try:
+                        memory = {**memory, "dividends": fetch_dividends(book["moves"], memory.get("dividends") or {})}
+                        save(args.home, memory)
+                    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+                        checked -= DIV_EVERY - PRICE_EVERY      # 못 받으면 앞서 받은 값을 두고 10분 뒤에 다시 받는다
                 if fills != memory.get("fills", []) and quiet(now):
                     memory = {**memory, "fills": fills}
                     save(args.home, memory)

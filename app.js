@@ -147,12 +147,12 @@
   const bundle = (g) => `<li><div class="item"><b>${esc(g.name)}</b><b class="${ZONE[g.zone]?.[1] || 'soft'}">${ZONE[g.zone]?.[0] || '확인 전'}</b>
     <small>${g.codes.map(([c]) => esc(c)).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
     ${gauge(g)}<p class="small" style="margin:4px 0 0">맡긴 돈 ${usd(g.pot)}</p></li>`;
-  // 자동매매의 수익. 전체는 지금 금액(남은 현금 포함)에서 맡긴 돈을 뺀 것이라 수수료와 이미 판 손익이 들어 있다. 종목은 산 가격과 견준 것이다
+  // 자동매매의 수익. 전체는 지금 금액(남은 현금과 받은 분배금 포함)에서 맡긴 돈을 뺀 것이라 수수료와 이미 판 손익이 들어 있다. 종목은 산 가격과 견준 것이다
   const usdSign = (v) => { const n = Math.round(v * 100) / 100 || 0; return `${n > 0 ? '+' : n < 0 ? '-' : ''}${usd(Math.abs(n))}`; };
   function botGain(s) {
-    const held = (s.held || []).map((h) => { const price = +s.prices?.[h.code] || 0, cost = h.qty * h.avg; return { ...h, value: h.qty * (price || h.avg), gain: price && cost > 0 ? h.qty * price - cost : null, rate: price && cost > 0 ? price / h.avg - 1 : null }; });
-    const total = add(held, (h) => h.value) + (+s.cash || 0), gain = total - s.capital;
-    return { held, total, gain, rate: s.capital > 0 ? gain / s.capital : 0, blind: held.some((h) => h.gain === null) };
+    const held = (s.held || []).map((h) => { const price = +s.prices?.[h.code] || 0, cost = h.qty * h.avg, gain = price && cost > 0 ? h.qty * price - cost + (+s.dividends?.now?.[h.code] || 0) : null; return { ...h, value: h.qty * (price || h.avg), gain, rate: gain === null ? null : gain / cost }; });
+    const paid = +s.dividends?.all || 0, total = add(held, (h) => h.value) + (+s.cash || 0) + paid, gain = total - s.capital;
+    return { held, paid, total, gain, rate: s.capital > 0 ? gain / s.capital : 0, blind: held.some((h) => h.gain === null) };
   }
   // 자동매매가 가진 ETF마다 수량과 비중. 비중은 남은 현금까지 더한 전체에서 차지하는 몫이다
   function shareTable(s) {
@@ -160,8 +160,8 @@
     const held = new Map((s.held || []).map((h) => [h.code, h])), codes = [...new Set([...(s.bundles || []).flatMap((g) => g.codes.map(([c]) => c)), 'SGOV', ...held.keys()])], old = codes.some((c) => held.has(c) && !s.prices?.[c]);
     const g = botGain(s), by = new Map(g.held.map((h) => [h.code, h])), total = g.total, wide = pc.matches;
     const row = (name, qty, value, h) => `<tr${value || qty === '' ? '' : ' class="soft"'}><td>${name}</td><td class="n">${qty}</td>${wide ? `<td class="n">${h ? usd(h.avg) : ''}</td>` : ''}<td class="n">${Math.round(value).toLocaleString('en-US')}</td>${wide ? `<td class="n ${h?.gain ? tone(h.gain) : ''}">${h ? (h.gain === null ? '-' : usdSign(h.gain)) : ''}</td>` : ''}<td class="n ${h?.gain ? tone(h.gain) : ''}">${h ? (h.rate === null ? '-' : pct(h.rate, 2)) : ''}</td><td class="n">${total > 0 ? (value / total * 100).toFixed(1) : '0.0'}%</td></tr>`;
-    return `<h3>가진 ETF와 수익률</h3><table class="etf"><tr><th>종목</th><th class="n">수량</th>${wide ? '<th class="n">평균 단가</th>' : ''}<th class="n">금액(달러)</th>${wide ? '<th class="n">손익</th>' : ''}<th class="n">수익률</th><th class="n">비중</th></tr>${codes.map((c) => row(esc(c) + (c === 'SGOV' ? ' <small>쉬는 돈</small>' : ''), `${cnt(by.get(c)?.qty || 0)}주`, by.get(c)?.value || 0, by.get(c))).join('')}${row('남은 현금', '', +s.cash || 0)}<tr><th>합계</th><td></td>${wide ? '<td></td>' : ''}<td class="n"><b>${Math.round(total).toLocaleString('en-US')}</b></td>${wide ? `<td class="n ${tone(g.gain)}"><b>${usdSign(g.gain)}</b></td>` : ''}<td class="n ${tone(g.gain)}"><b>${pct(g.rate, 2)}</b></td><td class="n">100%</td></tr></table>
-      <p class="small" style="margin-top:8px">${held.size ? (old ? '시세를 받지 못한 종목은 산 가격으로 계산했습니다. ' : '최근 시세로 계산했고 10분쯤 늦을 수 있습니다. ') : ''}종목 수익률은 산 가격과 견준 것이고, 합계는 맡긴 돈과 견준 것이라 매매 수수료와 이미 판 손익이 들어 있습니다. 모두 달러 기준이고 배당금과 환율은 넣지 않았습니다. ${s.park === false && !held.has('SGOV') ? 'SGOV에 쉬는 돈을 넣는 기능은 꺼져 있습니다.' : ''}</p>`;
+    return `<h3>가진 ETF와 수익률</h3><table class="etf"><tr><th>종목</th><th class="n">수량</th>${wide ? '<th class="n">평균 단가</th>' : ''}<th class="n">금액(달러)</th>${wide ? '<th class="n">손익</th>' : ''}<th class="n">수익률</th><th class="n">비중</th></tr>${codes.map((c) => row(esc(c) + (c === 'SGOV' ? ' <small>쉬는 돈</small>' : ''), `${cnt(by.get(c)?.qty || 0)}주`, by.get(c)?.value || 0, by.get(c))).join('')}${row('남은 현금', '', +s.cash || 0)}${g.paid ? row('받은 분배금', '', g.paid) : ''}<tr><th>합계</th><td></td>${wide ? '<td></td>' : ''}<td class="n"><b>${Math.round(total).toLocaleString('en-US')}</b></td>${wide ? `<td class="n ${tone(g.gain)}"><b>${usdSign(g.gain)}</b></td>` : ''}<td class="n ${tone(g.gain)}"><b>${pct(g.rate, 2)}</b></td><td class="n">100%</td></tr></table>
+      <p class="small" style="margin-top:8px">${held.size ? (old ? '시세를 받지 못한 종목은 산 가격으로 계산했습니다. ' : '최근 시세로 계산했고 10분쯤 늦을 수 있습니다. ') : ''}종목 수익률은 산 가격과 견준 것이고, 합계는 맡긴 돈과 견준 것이라 매매 수수료와 이미 판 손익이 들어 있습니다. ${s.dividends ? '분배금은 세금을 뺀 계산 값으로, 기준일이 지나면 바로 더합니다. 실제 입금은 며칠 뒤입니다. ' : '분배금은 아직 넣지 않았습니다. '}모두 달러 기준이고 환율은 넣지 않았습니다. ${s.park === false && !held.has('SGOV') ? 'SGOV에 쉬는 돈을 넣는 기능은 꺼져 있습니다.' : ''}</p>`;
   }
   function botBox() {
     const b = data.bot; if (!b) return '';           // iMac의 연결 프로그램을 설치하기 전
@@ -177,7 +177,7 @@
       ${lines.map((t) => `<p class="small">${esc(t)}</p>`).join('')}
       ${waiting ? `<p class="small"><b>${w.act === 'stop' ? '정지' : '시작'} 요청을 보냈습니다.</b> ${late ? `iMac이 아직 답하지 않았습니다. ${w.act === 'stop' ? '주문이 계속 나갈 수 있으니 급하면 증권 앱을 확인하고 iMac에서 stop을 실행해 주세요.' : ''}` : 'iMac이 받으면 표시가 바뀝니다. 보통 1분 안에 됩니다.'}</p>` : s.done?.result && (s.state !== 'stop' || s.canStart) ? `<p class="small">마지막 요청(${esc((s.done.at || '').slice(5).replace('-', '/'))}): ${esc(s.done.result)}</p>` : ''}
       <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
-      ${s.capital ? `<dl class="stats">${((g) => `<div><dt>지금 금액</dt><dd class="num">${usd(g.total)}</dd></div><div><dt>수익${g.blind ? ' (시세 없는 종목 제외)' : ''}</dt><dd class="num ${tone(g.gain)}">${usdSign(g.gain)} <small class="${tone(g.gain)}">${pct(g.rate, 2)}</small></dd></div>`)(botGain(s))}<div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
+      ${s.capital ? `<dl class="stats">${((g) => `<div><dt>지금 금액</dt><dd class="num">${usd(g.total)}</dd></div><div><dt>수익${g.blind ? ' (시세 없는 종목 제외)' : ''}</dt><dd class="num ${tone(g.gain)}">${usdSign(g.gain)} <small class="${tone(g.gain)}">${pct(g.rate, 2)}</small></dd></div>`)(botGain(s))}<div><dt>처음 맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
       ${pc.matches && s.capital ? '' : heldList}
       ${pc.matches ? `${shareTable(s)}<h3>주문</h3>${orders}</section>
       <section><h2>신호</h2>${ran}${s.bundles?.length ? `<ul class="list">${s.bundles.map(bundle).join('')}</ul>` : ''}</section></div>`

@@ -173,3 +173,44 @@ def test_parked_dollars_and_prices(bot, monkeypatch):
     monkeypatch.setattr(b, "post", lambda home, status: sent.append(status) or {"ok": True, "command": None})
     b.turn(bot.parent, {"prices": {"SGOV": 100.5}}, NOW)
     assert sent[0]["prices"] == {"SGOV": 100.5}
+
+
+def test_dividends_follow_the_book_not_the_account():
+    known = {"SGOV": {"2026-12-30": 9.0, "2027-02-01": 0.3, "2027-03-01": 0.31, "2027-04-01": 0.32, "2027-05-03": 0.33}, "SOXX": {"2027-03-16": 1.0}}
+    moves = [["2026-12-30", "SGOV", 98], ["2027-02-10", "SGOV", -48], ["2027-03-01", "SGOV", 10], ["2027-04-01", "SGOV", -60], ["2027-04-20", "SGOV", 20], ["2027-03-15", "SOXX", 4]]
+    # 산 날이 권리락일이면 못 받고, 판 날이 권리락일이면 받는다. 모두 팔았다가 다시 사면 이번에 받은 것만 종목에 붙인다
+    got = b.dividends(moves, known)
+    assert got["all"] == round(98 * .3 + 50 * .31 + 60 * .32 + 20 * .33 + 4 * .85, 2)
+    assert got["now"] == {"SGOV": 6.6, "SOXX": 3.4}
+    assert b.dividends([], {}) == {"all": 0, "now": {}}
+
+
+def test_dividends_keep_the_first_amount(monkeypatch):
+    asked = []
+
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self): return {"chart": {"result": [{"events": {"dividends": {"a": {"date": 1801578600, "amount": 0.1}, "b": {"date": 1803997800, "amount": 0.31}}}}]}}
+    monkeypatch.setattr(b.requests, "get", lambda url, **kw: asked.append((url.rsplit("/", 1)[1], kw["params"]["period1"])) or Reply())
+    got = b.fetch_dividends([["2027-01-05", "SGOV", 5], ["2026-12-30", "SGOV", 98]], {"SGOV": {"2027-02-02": 0.3}})
+    assert got == {"SGOV": {"2027-02-02": 0.3, "2027-03-02": 0.31}} and asked == [("SGOV", 1798588800)]
+
+
+def test_status_carries_dividends_only_when_known(bot, tmp_path):
+    now = datetime(2027, 3, 1, 12)
+    assert "dividends" not in b.look(bot, now)
+    assert b.look(bot, now, known={})["dividends"] == {"all": 0, "now": {}}
+
+
+def test_booked_income_is_counted_once(bot):
+    order(bot)                                  # 12-28에 SOXX 10주
+    db, now = sqlite3.connect(bot / "book.db"), datetime(2027, 4, 1, 12)
+    known = {"SOXX": {"2027-03-16": 1.0, "2027-03-30": 2.0}}
+    assert b.look(bot, now, known=known)["dividends"] == {"all": 25.5, "now": {"SOXX": 25.5}}
+    db.execute("CREATE TABLE income(code TEXT, ex TEXT, qty INTEGER, amount REAL, PRIMARY KEY(code, ex))")
+    db.commit()
+    assert b.look(bot, now, known=known)["dividends"]["all"] == 25.5
+    db.execute("INSERT INTO income VALUES('SOXX','2027-03-16',10,8.4)")
+    db.commit()
+    assert b.look(bot, now, known=known)["dividends"] == {"all": 25.4, "now": {"SOXX": 25.4}}
+    assert b.look(bot, now)["dividends"]["all"] == 8.4      # 야후에서 못 받았어도 장부에 있는 것은 센다
