@@ -301,7 +301,7 @@
     const id = `cut${box.id}`;
     const path = Curve.path(list.map((x) => [X(x.date), Y(x.value)])), end = list.at(-1), floor = Y(Math.max(s.min, 0));
     const put = two ? Curve.path(list.map((x) => [X(x.date), Y(x.base)])) : '', x0 = X(list[0].date), under = (p) => `${p}V${H - B}H${x0}Z`, over = (p) => `${p}V0H${x0}Z`;
-    const between = `<clipPath id="${id}w"><path d="${over(put)}"/></clipPath><clipPath id="${id}l"><path d="${over(path)}"/></clipPath><path d="${under(path)}" clip-path="url(#${id}w)" style="fill:var(--win)"/><path d="${under(put)}" clip-path="url(#${id}l)" style="fill:var(--loss)"/><path d="${put}" style="fill:none;stroke:var(--put);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"/>`;
+    const between = `<clipPath id="${id}w"><path d="${over(put)}"/></clipPath><clipPath id="${id}l"><path d="${over(path)}"/></clipPath><path d="${under(put)}" style="fill:var(--paid)"/><path d="${under(path)}" clip-path="url(#${id}w)" style="fill:var(--win)"/><path d="${under(put)}" clip-path="url(#${id}l)" style="fill:var(--loss)"/><path d="${put}" style="fill:none;stroke:var(--put);stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round"/>`;
     const days = wide / 864e5, step = days > 1100 ? 'year' : days > 75 ? 'month' : 'day', marks = []; let cur = new Date(from);
     if (step === 'year') cur = new Date(Date.UTC(cur.getUTCFullYear() + 1, 0, 1)); else if (step === 'month') cur = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth() + 1, 1));
     while (+cur <= time(end.date)) {
@@ -310,7 +310,7 @@
       if (step === 'year') cur.setUTCFullYear(cur.getUTCFullYear() + 1); else if (step === 'month') cur.setUTCMonth(cur.getUTCMonth() + 1); else cur.setUTCDate(cur.getUTCDate() + 1);
     }
     box.innerHTML = plot(W, H, label, `${lines(s, Y, W, R, 'var(--line)', 'var(--line)')}${marks.map(([x, t]) => `<text class="axis" x="${x}" y="${H - 6}" text-anchor="${x < 18 ? 'start' : 'middle'}">${t}</text>`).join('')}
-      ${two ? between : `<path d="${path}V${floor}H${x0}Z" style="fill:var(--win)"/>`}<line class="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft);stroke-width:1" visibility="hidden"/><path d="${path}" style="fill:none;stroke:var(--s1);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round"/><circle cx="${X(end.date)}" cy="${Y(end.value)}" r="4.5" style="fill:var(--s1);stroke:var(--bg);stroke-width:2.5"/>`);
+      ${two ? between : `<path d="${path}V${floor}H${x0}Z" style="fill:var(--win)"/>`}<line class="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft);stroke-width:1" visibility="hidden"/><path d="${path}" style="fill:none;stroke:var(--s1);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"/><circle cx="${X(end.date)}" cy="${Y(end.value)}" r="4" style="fill:var(--s1);stroke:var(--bg);stroke-width:2.5"/>`);
     crosshair(box, W, list.map((x) => X(x.date)), (i) => text(list[i]));
   }
   // 0에서 위아래로 쌓는 막대. parts(x): [[값, 색], …]

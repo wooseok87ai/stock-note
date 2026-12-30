@@ -173,7 +173,7 @@ body:not(.open) #page{padding-top:clamp(0px,9vh,90px)}
 .rows>li>.room{grid-column:1/-1;margin-top:9px;font-size:13px;text-align:left;white-space:normal}.room b{margin-left:8px;color:light-dark(#b8480f,#ff9b63);font-weight:600}
 .hint{color:light-dark(#b8480f,#ff9b63)}.hint:empty{display:none}
 /* 순자산과 원금: 흰 카드 위의 두 선 */
-.hero{background:var(--bg);color:var(--ink);border-radius:var(--r);margin:0;padding:22px 20px 18px;--put:light-dark(#81908e,#93a1a0);--win:color-mix(in srgb,var(--s1) 13%,transparent);--loss:light-dark(#5d6a6a1a,#98a9a81f)}
+.hero{background:var(--bg);color:var(--ink);border-radius:var(--r);margin:0;padding:22px 20px 18px;--put:light-dark(#81908e,#93a1a0);--win:color-mix(in srgb,var(--s1) 13%,transparent);--paid:light-dark(#5d6a6a17,#98a9a81a);--loss:light-dark(#5d6a6a26,#98a9a82b)}
 .hero p{color:var(--soft)}.hero p b,.hero .big{color:var(--ink)}.hero p b.up{color:var(--up)}.hero p b.down{color:var(--down)}.hero .axis{fill:var(--soft)}.hero .tip{background:var(--ink);color:var(--bg)}
 .hero .seg{background:var(--field)}.hero .seg button,.hero .seg button:hover{background:none;color:var(--soft)}.hero .seg button[aria-pressed=true],.hero .seg button[aria-pressed=true]:hover{background:light-dark(#fff,#33403f);color:var(--ink)}
 .sums{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px 40px}.duo{display:flex;gap:28px;margin:0 0 4px}.duo dt{font-size:14px}.duo dd{font-size:19px;letter-spacing:-.02em;white-space:nowrap}.duo dd small{font-size:14px;font-weight:600}
