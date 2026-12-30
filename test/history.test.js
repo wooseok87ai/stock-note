@@ -37,3 +37,9 @@ test('앱과 시트의 순자산 계산이 같다', () => {
   assert.deepEqual(hs.map((h) => H.worth(a, h)), [20, 17, null, 10, 10]);
   assert.deepEqual(hs.map((h) => s.ctx.worth_(a, h)), [20, 17, null, 10, 10]);
 });
+
+test('원금은 기준일 뒤의 입출금만 더하고 다른 계좌는 세지 않는다', () => {
+  const t = (date, type, amount, account = '연금') => ({ date, type, amount, account }), l = [t('2026-12-27', '입금', 500), t('2026-12-30', '입금', 7), t('2027-01-27', '입금', 500), t('2027-02-01', '출금', 100), t('2027-02-02', '매수', 900), t('2027-02-03', '입금', 50, 'IRP')];
+  assert.equal(require('../lib/history.js').principal(1000, '2026-12-30', l, '연금'), 1400);
+  assert.equal(require('../lib/history.js').principal(1000, '2027-03-01', l, '연금'), 1000);
+});
