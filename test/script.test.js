@@ -79,3 +79,12 @@ test('자동매매 상태와 시작·정지', () => {
   const b = s.post({ key: s.app, action: 'bot' }).bot;
   assert.equal(b.waiting, null); assert.equal(b.status.state, 'stop'); assert.ok(b.age < 5);
 });
+
+test('이름에 신용 표시가 붙어 다시 와도 두 번 적지 않고 메모를 지킨다', () => {
+  const s = fake(), t = (name, x) => ({ date: '2026-12-01', type: '매수', code: '005930', name, qty: 1, price: 100, amount: 100, fee: 0, tax: 0, ...x });
+  const go = (list) => s.post({ key: s.mac, action: 'sync', accounts: [{ name: '일반', trades: list, from: '2026-01-01', to: '2026-12-30' }] }), get = () => s.post({ key: s.app, action: 'get' });
+  go([t('삼성전자'), t('', { type: '이자', code: '', qty: 0, amount: -5 })]);
+  const d = get(); s.post({ key: s.app, action: 'put', revs: d.revs, tables: { trades: d.trades.map((x) => (x.code ? { ...x, memo: '적어 둔 말' } : x)) } });
+  assert.equal(go([t('삼성전자 (신용)'), t('', { type: '이자', code: '', qty: 0, amount: -5 })]).added, 0);
+  assert.deepEqual(get().trades.map((x) => [x.name, x.memo]), [['삼성전자 (신용)', '적어 둔 말'], ['', '']]);
+});
