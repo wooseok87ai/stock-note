@@ -12,7 +12,7 @@ var TABLES = {
   trades: { sheet: '거래', cols: ['번호', '날짜', '계좌', '구분', '종목코드', '종목명', '수량', '단가', '거래금액', '수수료', '세금', '메모', '출처'],
     keys: ['id', 'date', 'account', 'type', 'code', 'name', 'qty', 'price', 'amount', 'fee', 'tax', 'memo', 'source'], numbers: ['qty', 'price', 'amount', 'fee', 'tax'] }
 };
-var MARKET_SHEET = '시장', PAPER_SHEET = '모의투자';
+var MARKET_SHEET = '시장', PAPER_SHEET = '모의투자', HISTORY_SHEET = '자산기록';
 var MARKET_FORMULA = '=GOOGLEFINANCE("KRX:069500","close",TODAY()-420,TODAY(),"DAILY")';
 
 function setup() {
@@ -50,9 +50,11 @@ function doPost(e) {
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
-      if (q.action === 'sync') return json_(sync_(q));
+      if (q.action === 'sync') { var done = sync_(q); record_(read_('accounts'), read_('holdings')); return json_(done); }
       if (q.action === 'put') { var bad = put_(q); if (bad) return json_(bad); }
-      return json_(readAll_());
+      var all = readAll_();
+      all.history = record_(all.accounts, all.holdings);
+      return json_(all);
     } finally { lock.releaseLock(); }
   } catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
 }
@@ -150,6 +152,49 @@ function readMarket_() {
   if (n < 60) return [];
   return sh.getRange(2, 1, n, 2).getValues().filter(function (r) { return typeof r[1] === 'number' && r[0] && r[0].getTime; })
     .map(function (r) { return { date: Utilities.formatDate(r[0], 'Asia/Seoul', 'yyyy-MM-dd'), close: r[1] }; });
+}
+
+/* ---------- 날마다의 순자산 ---------- */
+
+/** 현금과 종목 금액의 합. 가격을 모르는 종목이 있으면 null. 앱의 lib/history.js와 같은 규칙. */
+function worth_(account, holdings) {
+  var sum = Number(account.cash) || 0;
+  for (var i = 0; i < holdings.length; i++) {
+    var h = holdings[i];
+    if (h.account !== account.name || !h.qty) continue;
+    var price = h.price > 0 ? h.price : h.manual > 0 ? h.manual : null;
+    if (price === null) return null;
+    sum += price * h.qty;
+  }
+  return Math.round(sum);
+}
+
+/** 오늘 줄을 지금 순자산으로 고쳐 적고, 최근 90일과 그 전의 월말 기록을 돌려준다. 가격을 다 모르는 계좌는 오늘 이미 적은 값을 둔다. */
+function record_(accounts, holdings) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HISTORY_SHEET), day = function (d) { return Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd'); };
+  if (!sh) { sh = ss.insertSheet(HISTORY_SHEET); sh.getRange(1, 1, 1, 3).setValues([['날짜', '계좌', '순자산']]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  var today = day(new Date()), n = sh.getLastRow() - 1, rows = n < 1 ? [] : sh.getRange(2, 1, n, 3).getValues().map(function (r) {
+    return { date: Object.prototype.toString.call(r[0]) === '[object Date]' ? day(r[0]) : String(r[0]), account: String(r[1]), value: Number(r[2]) || 0 };
+  });
+  var start = rows.length;
+  while (start > 0 && rows[start - 1].date === today) start--;
+  var old = rows.slice(start), now = [];
+  accounts.forEach(function (a) {
+    var v = worth_(a, holdings), was = old.filter(function (x) { return x.account === a.name; })[0];
+    if (v !== null) now.push({ date: today, account: a.name, value: v });
+    else if (was) now.push(was);
+  });
+  if (JSON.stringify(old) !== JSON.stringify(now)) {
+    if (now.length) {
+      if (sh.getMaxRows() < start + 1 + now.length) sh.insertRowsAfter(sh.getMaxRows(), start + 1 + now.length - sh.getMaxRows());
+      sh.getRange(start + 2, 1, now.length, 2).setNumberFormat('@');
+      sh.getRange(start + 2, 1, now.length, 3).setValues(now.map(function (x) { return [x.date, cell_(x.account), x.value]; }));
+    }
+    if (old.length > now.length) sh.getRange(start + 2 + now.length, 1, old.length - now.length, 3).clearContent();
+  }
+  var all = rows.slice(0, start).concat(now), recent = day(new Date(Date.now() - 90 * 864e5)), last = {};
+  all.forEach(function (x) { last[x.date.slice(0, 7)] = x.date; });
+  return all.filter(function (x) { return x.date >= recent || last[x.date.slice(0, 7)] === x.date; });
 }
 
 /* ---------- 자동매매 상태와 시작, 정지 ---------- */

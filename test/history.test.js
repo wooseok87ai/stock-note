@@ -1,0 +1,39 @@
+const test = require('node:test'), assert = require('node:assert/strict'), fake = require('./fake-sheet.js');
+const H = require('../lib/history.js'), DAY = 864e5;
+const R = (date, account, value) => ({ date, account, value }), F = (date, account, type, amount) => ({ date, account, type, amount });
+
+test('늘어난 금액을 넣은 돈과 투자 손익으로 나눈다', () => {
+  const p = H.points([R('2026-12-30', 'a', 100), R('2027-01-02', 'a', 160), R('2027-01-03', 'a', 120)], [F('2026-12-30', 'a', '입금', 99), F('2027-01-01', 'a', '입금', 50), F('2027-01-03', 'a', '출금', 30), F('2027-01-03', 'b', '입금', 7)], ['a']);
+  assert.deepEqual(p.map((x) => [x.value, x.put, x.gain]), [[100, null, null], [160, 50, 10], [120, -30, -10]]);
+  assert.deepEqual(H.monthly(p).map((x) => [x.month, x.value, x.put, x.gain]), [['2026-12', 100, null, null], ['2027-01', 120, 20, 0]]);
+});
+test('나중에 더한 계좌의 금액은 번 돈으로 세지 않고, 하루 빠진 계좌는 앞 값을 쓴다', () => {
+  const p = H.points([R('2027-01-01', 'a', 100), R('2027-01-02', 'a', 110), R('2027-01-02', 'b', 500), R('2027-01-03', 'b', 505), R('2027-01-04', 'a', 125), R('2027-01-04', 'b', 505)], [F('2027-01-03', 'a', '입금', 10)], ['a', 'b']);
+  assert.deepEqual(p.map((x) => [x.value, x.put, x.gain]), [[100, null, null], [610, 500, 10], [615, 0, 5], [630, 10, 5]]);
+});
+test('시트가 날마다 한 번만 적고, 오늘 줄은 고쳐 쓴다', () => {
+  const clock = { shift: 0 }, s = fake({}, clock), get = () => s.post({ key: s.app, action: 'get' }), send = (cash, holdings = []) => s.post({ key: s.mac, action: 'sync', accounts: [{ name: '일반', holdings, cash }] });
+  assert.deepEqual(get().history, []);
+  send(100); send(150);
+  assert.deepEqual(get().history.map((x) => [x.account, x.value]), [['일반', 150]]);
+  clock.shift = DAY; send(100, [{ code: '1', name: 'x', qty: 2, avg: 1, manual: 50 }, { code: '', name: '신용으로 빌린 돈', qty: -1, avg: 30, manual: 30 }]);
+  let h = get().history; assert.deepEqual(h.map((x) => x.value), [150, 170]); assert.notEqual(h[0].date, h[1].date);
+  // 가격을 모르면 0원으로 적지 않고 앞서 적은 값을 둔다
+  send(100, [{ code: '1', name: 'x', qty: 2, avg: 1, manual: null }]);
+  assert.deepEqual(get().history.map((x) => x.value), [150, 170]);
+  clock.shift = 2 * DAY; assert.equal(get().history.length, 2);
+});
+test('계좌 이름을 바꾼 날 두 번 세지 않고, 오래된 기록은 월말만 보낸다', () => {
+  const clock = { shift: 0 }, s = fake({}, clock), key = s.app;
+  for (let i = 0; i < 160; i++) { clock.shift = i * DAY; s.post({ key: s.mac, action: 'sync', accounts: [{ name: '일반', holdings: [], cash: i + 1 }] }); }
+  let d = s.post({ key, action: 'get' });
+  assert.ok(d.history.length >= 91 && d.history.length <= 94, String(d.history.length));
+  assert.equal(s.sheets.get('자산기록').getLastRow(), 161);
+  d = s.post({ key, action: 'put', revs: d.revs, tables: { accounts: [{ ...d.accounts[0], name: '새 이름' }] } });
+  const t = d.history.at(-1).date; assert.deepEqual(d.history.filter((x) => x.date === t).map((x) => x.account), ['새 이름']);
+});
+test('앱과 시트의 순자산 계산이 같다', () => {
+  const s = fake(), a = { name: 'a', cash: 10 }, hs = [[{ account: 'a', qty: 2, price: 5, manual: 9 }, { account: 'b', qty: 1, price: null, manual: null }], [{ account: 'a', qty: 1, price: null, manual: 7 }], [{ account: 'a', qty: 1, price: null, manual: null }], [{ account: 'a', qty: 0, price: null, manual: null }], []];
+  assert.deepEqual(hs.map((h) => H.worth(a, h)), [20, 17, null, 10, 10]);
+  assert.deepEqual(hs.map((h) => s.ctx.worth_(a, h)), [20, 17, null, 10, 10]);
+});

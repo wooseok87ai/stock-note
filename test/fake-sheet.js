@@ -1,6 +1,7 @@
 // 구글 시트를 흉내 낸 것. apps-script의 .gs를 그대로 불러 시험한다.
 const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-module.exports = (quotes = {}) => {
+module.exports = (quotes = {}, clock = { shift: 0 }) => {
+  class Clock extends Date { constructor(...a) { if (a.length) super(...a); else super(Date.now() + clock.shift); } static now() { return Date.now() + clock.shift; } }
   const sheets = new Map(), props = new Map(), logs = [];
   class Sheet {
     constructor() { this.cells = []; this.formats = {}; this.max = 1000; }
@@ -18,7 +19,7 @@ module.exports = (quotes = {}) => {
       return range;
     }
   }
-  const ctx = vm.createContext({ Logger: { log: (x) => logs.push(x) }, ContentService: { MimeType: { JSON: 1 }, createTextOutput: (t) => ({ setMimeType: () => t }) },
+  const ctx = vm.createContext({ Date: Clock, Logger: { log: (x) => logs.push(x) }, ContentService: { MimeType: { JSON: 1 }, createTextOutput: (t) => ({ setMimeType: () => t }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: { getUuid: () => crypto.randomUUID(), formatDate: (d, _, f) => { const s = new Date(+d + 9 * 3600e3).toISOString(); return f.includes('HH') ? s.slice(0, 16).replace('T', ' ') : s.slice(0, 10); }, DigestAlgorithm: {}, Charset: {}, computeDigest: (_, t) => crypto.createHash('md5').update(t).digest(), base64Encode: (b) => b.toString('base64') },

@@ -1,6 +1,6 @@
 // 화면 파일만 저장한다. 계좌 자료는 여기 저장하지 않는다.
-const CACHE = 'stock-note-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sample.js', 'lib/ledger.js', 'lib/rebalance.js', 'lib/importer.js', 'lib/gauge.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
+const CACHE = 'stock-note-v2';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sample.js', 'lib/ledger.js', 'lib/rebalance.js', 'lib/importer.js', 'lib/gauge.js', 'lib/history.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('stock-note-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
