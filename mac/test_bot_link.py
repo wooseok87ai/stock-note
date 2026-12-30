@@ -151,3 +151,25 @@ def test_every_bundle_has_its_signal_and_shares(bot):
     g = b.look(bot, NOW)["bundles"]
     assert [x["zone"] for x in g] == ["파는", "사는", "그대로 두는"] and [x["line"][:4] for x in g] == ["SOXX", "QQQ ", "SPY "]
     assert g[1]["codes"] == [["QQQM", 3], ["QLD", 0]] and g[1]["units"] == 1 and [x["pot"] for x in g] == [3000, 3000, 4000]
+
+
+def test_parked_dollars_and_prices(bot, monkeypatch):
+    order(bot)
+    db = sqlite3.connect(bot / "book.db")
+    db.execute("INSERT INTO meta VALUES('park','true')")
+    db.execute("INSERT INTO orders(day,stage,side,code,qty,status,no,filled,amount) VALUES('20261230','park','buy','SGOV',30,'done',2,30,3015)")
+    db.commit()
+    s = b.look(bot, NOW)
+    assert s["park"] and [h["code"] for h in s["held"]] == ["SOXX", "SGOV"] and s["cash"] == round(5000 - 4515 * 1.001, 2)
+
+    class Reply:
+        def __init__(self, price): self.price = price
+        def raise_for_status(self): pass
+        def json(self): return {"chart": {"result": [{"meta": {"regularMarketPrice": self.price}}]}}
+    asked = []
+    monkeypatch.setattr(b.requests, "get", lambda url, **k: asked.append(url) or Reply(100.504 if "SGOV" in url else None))
+    assert b.fetch_prices(["SGOV", "SOXX", "QLD"]) == {"SGOV": 100.5} and len(asked) == 2      # 막히면 더 묻지 않는다
+    sent = []
+    monkeypatch.setattr(b, "post", lambda home, status: sent.append(status) or {"ok": True, "command": None})
+    b.turn(bot.parent, {"prices": {"SGOV": 100.5}}, NOW)
+    assert sent[0]["prices"] == {"SGOV": 100.5}

@@ -31,6 +31,8 @@ START_LIMIT = 600         # 이보다 오래된 시작 요청은 버린다. Mac�
 LATE = timedelta(minutes=6)      # 예정된 확인이 이만큼 지나도 안 돌면 건너뛴 것으로 본다
 # 매매 프로그램의 묶음: 이름, 신호를 보는 종목, 사고파는 종목, 장부에 조각 수를 적는 이름
 BUNDLES = {"semi": ("반도체", "SOXX", ("SOXX", "SOXL"), "split"), "nasdaq": ("나스닥", "QQQ", ("QQQM", "QLD"), "nasdaq:split"), "sp": ("S&P500", "SPY", ("SPYM", "SSO"), "sp:split")}
+PARK = "SGOV"             # 쉬는 달러를 넣어 두는 초단기 국채 ETF. 사고파는 신호가 없다
+PRICE_EVERY = 600         # 가진 ETF의 시세를 새로 받는 간격(초)
 FEE = 0.001               # 매매 프로그램의 장부와 같은 수수료
 
 
@@ -72,7 +74,7 @@ def read_book(path: Path) -> dict | None:
             name, signal, codes, split = BUNDLES[key]
             bundles.append({"name": name, "signal": signal, "pot": round(float(pots.get(key) or 0), 2), "units": (meta.get(split) or {}).get("units", 0),
                             "codes": [[c, held.get(c, {"qty": 0})["qty"]] for c in codes]})
-    return {"capital": meta.get("capital"), "bundles": bundles, "cash": round(cash, 2), "asking": meta.get("asking") or 0, "closing": bool(meta.get("closing")),
+    return {"capital": meta.get("capital"), "bundles": bundles, "park": bool(meta.get("park")), "cash": round(cash, 2), "asking": meta.get("asking") or 0, "closing": bool(meta.get("closing")),
             "held": [{"code": c, "qty": h["qty"], "avg": round(h["cost"] / h["qty"], 2)} for c, h in held.items() if h["qty"] > 0],
             "unknown": sum(r[7] == "sending" or r[7] == "sent" and not r[8] for r in rows),
             "fills": [[r[0], r[5], round(r[6], 2)] for r in rows if r[5]],
@@ -145,7 +147,7 @@ def look(bot: Path, now: datetime, agent: Path | None = None) -> dict:
             out["warn"].append("산 것을 모두 팔고 끝내는 중입니다.")
         if book["unknown"]:
             out["warn"].append(f"결과를 모르는 주문이 {book['unknown']}건 있습니다. 증권 앱에서 확인해 주세요.")
-        out |= {k: book[k] for k in ("capital", "cash", "held", "orders", "bundles")}
+        out |= {k: book[k] for k in ("capital", "cash", "held", "orders", "bundles", "park")}
     out["state"] = "off" if not real else "stop" if reason is not None else "warn" if out["warn"] else "on"
     out["reason"] = hide(reason)
     out["canStart"] = out["state"] == "stop" and reason in (BY_APP, BY_HAND) and bool(book) and not book["unknown"]
@@ -155,6 +157,21 @@ def look(bot: Path, now: datetime, agent: Path | None = None) -> dict:
         zone = re.search(re.escape(g["name"]) + r" (사는|그대로 두는|파는) 구간", lines[0])
         g["zone"] = zone[1] if zone else ""
         g["line"] = next((s for s in lines[1:] if s.startswith(g["signal"] + " ")), "") if zone else ""
+    return out
+
+
+def fetch_prices(codes: list[str]) -> dict[str, float]:
+    """가진 ETF의 최근 가격(달러). 비중을 보여 주는 데만 쓴다. 종목 이름만 보내고, 받지 못한 것은 뺀다."""
+    out = {}
+    for code in codes:
+        try:
+            res = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{code}", params={"range": "1d", "interval": "1d"}, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+            res.raise_for_status()
+            price = float(res.json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
+            if price > 0:
+                out[code] = round(price, 2)
+        except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+            break                               # 막혔으면 나머지도 기다리지 않는다. 앱은 산 가격으로 계산한다
     return out
 
 
@@ -252,12 +269,13 @@ def sync_note(home: Path) -> None:
 def turn(home: Path, memory: dict, now: datetime) -> dict:
     """한 번 살피고 보내고 따른다. 바뀐 기억을 돌려준다."""
     bot = home / "soxx"
-    out = post(home, {**look(bot, now), "done": memory.get("done") or {}})
+    prices = {"prices": memory.get("prices") or {}}
+    out = post(home, {**look(bot, now), **prices, "done": memory.get("done") or {}})
     done = obey(bot, out.get("command"), memory.get("done") or {})
     if done != memory.get("done"):
         memory = {**memory, "done": done}
         save(home, memory)                      # 보내다 실패해도 같은 요청을 다시 하지 않게 먼저 적는다
-        post(home, {**look(bot, now), "done": done})
+        post(home, {**look(bot, now), **prices, "done": done})
     return memory
 
 
@@ -274,14 +292,17 @@ def cmd_watch(args) -> int:
         except OSError:
             print("이미 돌고 있습니다.")
             return 0
-        memory, trouble = read_json(args.home / "botlink.json"), None
+        memory, trouble, asked = read_json(args.home / "botlink.json"), None, (0.0, [])
         while True:
             now = datetime.now()
             try:
                 memory = turn(args.home, memory, now)
                 error = ""
                 book = read_book(args.home / "soxx" / "book.db")
-                fills = book["fills"] if book else []
+                fills, codes = (book["fills"], [h["code"] for h in book["held"]]) if book else ([], [])
+                if codes != asked[1] or time.monotonic() - asked[0] >= PRICE_EVERY:      # 새 종목을 사면 바로, 아니면 10분마다
+                    asked = (time.monotonic(), codes)
+                    memory = {**memory, "prices": fetch_prices(codes)}
                 if fills != memory.get("fills", []) and quiet(now):
                     memory = {**memory, "fills": fills}
                     save(args.home, memory)

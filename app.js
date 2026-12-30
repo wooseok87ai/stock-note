@@ -129,8 +129,17 @@
       <p class="small" style="margin:4px 0 0">${[next && `지금 기준으로 ${next}입니다.`, x.note].filter(Boolean).join(' ')}</p>`;
   }
   const bundle = (g) => `<li><div class="item"><b>${esc(g.name)}</b><b class="${ZONE[g.zone]?.[1] || 'soft'}">${ZONE[g.zone]?.[0] || '확인 전'}</b>
-    <small class="num">${g.codes.map(([c, q]) => `${esc(c)} ${cnt(q)}주`).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
+    <small>${g.codes.map(([c]) => esc(c)).join(', ')}</small><small class="num">3분할 중 ${cnt(g.units)}번 매수</small></div>
     ${gauge(g)}<p class="small" style="margin:4px 0 0">맡긴 돈 ${usd(g.pot)}</p></li>`;
+  // 자동매매가 가진 ETF마다 수량과 비중. 비중은 남은 현금까지 더한 전체에서 차지하는 몫이다
+  function shareTable(s) {
+    if (!s.capital) return '';
+    const held = new Map((s.held || []).map((h) => [h.code, h])), codes = [...new Set([...(s.bundles || []).flatMap((g) => g.codes.map(([c]) => c)), 'SGOV', ...held.keys()])], old = codes.some((c) => held.has(c) && !s.prices?.[c]);
+    const rows = codes.map((c) => ({ c, qty: held.get(c)?.qty || 0, value: (held.get(c)?.qty || 0) * (s.prices?.[c] || held.get(c)?.avg || 0) })), total = rows.reduce((t, r) => t + r.value, +s.cash || 0);
+    const row = (name, qty, value) => `<tr${value || qty === '' ? '' : ' class="soft"'}><td>${name}</td><td class="n">${qty}</td><td class="n">${Math.round(value).toLocaleString('en-US')}</td><td class="n">${total > 0 ? (value / total * 100).toFixed(1) : '0.0'}%</td></tr>`;
+    return `<h3>가진 ETF와 비중</h3><table><tr><th>종목</th><th class="n">수량</th><th class="n">금액(달러)</th><th class="n">비중</th></tr>${rows.map((r) => row(esc(r.c) + (r.c === 'SGOV' ? ' <small>쉬는 돈</small>' : ''), `${cnt(r.qty)}주`, r.value)).join('')}${row('남은 현금', '', +s.cash || 0)}<tr><th>합계</th><td></td><td class="n"><b>${Math.round(total).toLocaleString('en-US')}</b></td><td class="n">100%</td></tr></table>
+      <p class="small" style="margin-top:8px">${held.size ? (old ? '시세를 받지 못한 종목은 산 가격으로 계산했습니다. ' : '최근 시세로 계산했고 10분쯤 늦을 수 있습니다. ') : ''}${s.park === false && !held.has('SGOV') ? 'SGOV에 쉬는 돈을 넣는 기능은 꺼져 있습니다.' : ''}</p>`;
+  }
   function botBox() {
     const b = data.bot; if (!b) return '';           // iMac의 연결 프로그램을 설치하기 전
     const s = b.status, age = b.age + since(), lost = age > LOST, w = b.waiting && { ...b.waiting, age: b.waiting.age + since() };
@@ -146,7 +155,7 @@
       ${s.capital ? `<dl class="stats"><div><dt>맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
       ${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}
       <details><summary>신호와 주문 기록</summary><p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준. 가격은 달러입니다.` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>
-      ${s.bundles?.length ? `<h3>신호</h3><ul class="list">${s.bundles.map(bundle).join('')}</ul><h3>주문</h3>` : ''}
+      ${shareTable(s)}${s.bundles?.length ? `<h3>신호</h3><ul class="list">${s.bundles.map(bundle).join('')}</ul><h3>주문</h3>` : ''}
       ${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}</details></section>`;
   }
   function takeBot(out) { data.bot = out.bot; data.botAt = botAt = Date.now(); if (!sample) store(DATA, data); }
