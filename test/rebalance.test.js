@@ -76,3 +76,36 @@ test('매달 매수: 무작위로도 현금과 한도를 지킨다', () => {
     assert.ok(!bought || risky <= .7 + 1e-9);
   }
 });
+
+const four = (qty, more = {}) => ({ items: items(qty, [1e4, 1e4, 1e4, 1e4], T), cash: 0, band: .05, ...more });
+test('합친 계산: 새 돈으로 사서 범위 안에 들면 팔지 않는다', () => {
+  const r = R.mix(four([310, 230, 240, 220], { add: 2000000 }));
+  assert.ok(r.orders.length && r.orders.every((o) => o.side === '매수'));
+});
+test('합친 계산: 사도 범위를 벗어나면 매도까지, 매도를 먼저 보인다', () => {
+  const r = R.mix(four([400, 200, 200, 200], { add: 300000 }));
+  assert.equal(r.orders[0].side, '매도');
+  assert.ok(r.cashAfter >= 0 && r.rows.every((x) => Math.abs(x.weightAfter - .25) <= .05));
+});
+test('합친 계산: 돈을 넣지 않으면 범위를 벗어났을 때만 주문이 나온다', () => {
+  assert.deepEqual(R.mix(four([260, 250, 250, 240], { cash: 50000 })).orders, []);
+  assert.deepEqual(new Set(R.mix(four([350, 250, 250, 150])).orders.map((o) => o.side)), new Set(['매도', '매수']));
+  assert.ok(R.mix(four([250, 250, 250, 200], { cash: 500000 })).orders.every((o) => o.side === '매수'));
+});
+test('합친 계산: 목표가 0인 종목은 소수 수량까지 모두 판다', () => {
+  const r = R.mix({ items: items([10.5, 50], [1e4, 1e4], [0, 1]), cash: 0, band: .05 });
+  assert.equal(r.rows[0].move, -10.5);
+  assert.ok(r.rows[1].move >= 9);
+});
+test('합친 계산: 무작위 1만 번에도 현금과 범위, 위험자산 한도를 지킨다', () => {
+  let s = 5; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 10000; k++) {
+    const prices = P.map((p) => Math.round(p * (.5 + rnd()))), target = [.23, .23, .24, .3], limit = k % 2 ? .7 : 1;
+    const r = R.mix({ items: items(prices.map((p) => Math.floor(rnd() * 6e6 / p)), prices, target, [3]), cash: Math.floor(rnd() * 3e5) + 1e5, add: k % 3 ? Math.floor(rnd() * 4e6) : 0, band: .05, riskLimit: limit });
+    assert.ok(r.cashAfter >= 0);
+    const value = r.rows.reduce((a, x) => a + (x.qty + x.move) * x.price, r.cashAfter), slack = 3 * Math.max(...prices) / r.total + .005;
+    assert.ok(Math.abs(value - r.total) < 1e-3);
+    for (const x of r.rows) assert.ok(x.qty + x.move >= 0 && Math.abs(x.weightAfter - x.target) <= .05 + slack, JSON.stringify(r));
+    if (r.rows.slice(0, 3).some((x) => x.move > 0)) assert.ok(r.rows.slice(0, 3).reduce((a, x) => a + x.weightAfter, 0) <= limit + 1e-9);
+  }
+});
