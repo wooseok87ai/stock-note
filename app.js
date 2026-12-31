@@ -211,14 +211,12 @@
 
   /* ---------- 자료 모으기. 위쪽에서 고른 계좌만 센다 ---------- */
   let built = null, builtFrom = null, old = [], kept = [], keptFrom = null;
-  // iMac이 보낸 "새로 시작한 날"이 있는 계좌는 그 전의 거래를 계산에서 빼고 따로 보여 준다. 시트의 기록은 그대로 둔다
+  // iMac이 보낸 "새로 시작한 날"이 있는 계좌는 그 전의 거래를 화면에서 뺀다. 시트의 기록은 그대로 두고, 엑셀로 내보낼 때 따로 담는다
   const startOf = (name) => data.paper?.start?.[name];
   function counted() {
     if (keptFrom?.[0] !== data.trades || keptFrom?.[1] !== data.paper) { const is = (t) => Assets.early(t, startOf(t.account)); kept = data.paper?.start ? data.trades.filter((t) => !is(t)) : data.trades; old = data.paper?.start ? ledgerRows(data.trades.filter(is)) : []; keptFrom = [data.trades, data.paper]; }
     return kept;
   }
-  const oldRows = () => { counted(); return old.filter(mine); };
-  const oldName = () => { const s = new Set(oldRows().map((t) => startOf(t.account).label || '이전 거래')); return s.size === 1 ? [...s][0] : '이전 거래'; };
   const ledgerRows = (trades) => L.build(trades, data.holdings).rows.map((t) => ({ ...t, date: TradeDay.traded(t) })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).reverse();
   // 거래와 보유가 그대로면 앞서 계산한 손익을 다시 쓴다
   function ledger() {
@@ -525,9 +523,9 @@
   }));
   function journal() {
     if (!ledger().length) return nothing();
-    const past = oldRows(), aged = view.flow === '3' && past.length > 0, whole = aged ? past : inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || paidOut(t)) : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
+    const whole = inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || paidOut(t)) : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
     const aside = (x, what) => (x.in || x.out ? `<p class="small">${what}은 위 금액에서 뺐습니다. 들어온 돈 ${won(x.in)}, 나간 돈 ${won(x.out)}.</p>` : '');
-    return `<div class="bar">${aged ? '<p class="soft intro">순자산, 원금, 손익 계산에서 뺀 거래입니다.</p>' : yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만'], ['2', '신용만'], ...(past.length ? [['3', oldName()]] : [])], view.flow === '3' && !past.length ? '' : view.flow || '')}
+    return `<div class="bar">${yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만'], ['2', '신용만']], view.flow || '')}
       ${flow ? `<dl class="figs three">${fig('더 넣은 돈', sign(f.cash.in - f.cash.out), '입금에서 출금을 뺌')}${fig('넣은 돈', won(f.cash.in))}${fig('뺀 돈', won(f.cash.out))}</dl>${aside(f.moved, '증권사 안의 내 계좌 사이에서 옮긴 돈(대체)')}${aside(f.offer, '공모주 청약에 넣고 돌려받은 돈')}`
         : `<dl class="figs">${fig('이익으로 판 횟수', `${s.wins} / ${sells.length}`, sells.length ? `${(s.wins / sells.length * 100).toFixed(0)}%` : '')}${fig('이익일 때 평균', sign(win), '', tone(win))}${fig('손실일 때 평균', sign(lose), '', tone(lose))}${fig('수수료와 세금', won(s.fee + s.tax))}</dl>`}
       <section>${l.length ? (pc.matches ? tradeTable : tradeList)(l.slice(0, view.limit)) : '<p>이 기간에는 기록이 없습니다.</p>'}${l.length > view.limit ? `<button data-do="more">더 보기 (${l.length - view.limit}건 남음)</button>` : ''}</section>`;
