@@ -58,7 +58,7 @@
     if (JSON.stringify([saved?.items, homeBad]) !== was && !dialog.open) render();
   }
   // 고른 사람의 예적금. 투자 계좌 하나만 볼 때는 없다
-  const deposits = () => (view.account ? [] : (saved?.items || []).map((x) => ({ ...x, who: Savings.ownerOf(x.owner, sample ? '나' : home?.me) })).filter((x) => !view.who || x.who === view.who));
+  const deposits = () => (view.account ? [] : (saved?.items || []).filter(Savings.isDeposit).map((x) => ({ ...x, who: Savings.ownerOf(x.owner, sample ? '나' : home?.me) })).filter((x) => !view.who || x.who === view.who));
   // tables: 바뀐 표 전체. 실패하면 화면의 자료는 그대로 둔다.
   async function save(tables) {
     if (sample) { Object.assign(data, tables); return; }

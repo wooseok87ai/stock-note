@@ -1,7 +1,7 @@
 const test = require('node:test'), assert = require('node:assert/strict'), S = require('../lib/savings.js');
 const D = { ok: true, generatedAt: '2026-12-31T10:00:00', users: [{ name: '가나' }, { name: '다라' }, { name: '공동' }], ledger: { secret: 1 }, invest: { accounts: [{ name: '투자', value: 5 }] },
-  savings: [{ name: '적금 1', kind: '적금', owner: '다라', rate: 0.045, balance: 1000, target: 5000 }, { name: '예금', kind: '예금', owner: '공동', rate: null, balance: '2000', target: 0 }, { name: '', balance: 3 }] };
-test('가계부 자료에서 예적금만 남기고 나머지는 버린다', () => {
+  savings: [{ name: '적금 1', kind: '적금', owner: '다라', rate: 0.045, balance: 1000, target: 5000 }, { name: '예금', kind: '예금', owner: '공동', rate: null, balance: '2000', target: 0 }, { name: '', kind: '예금', balance: 3 }, { name: '연금', kind: '연금저축', owner: '다라', balance: 7 }, { name: '퇴직연금', kind: 'IRP', owner: '가나', balance: 8 }, { name: '보험', kind: '저축보험', owner: '가나', balance: 9 }] };
+test('가계부 자료에서 예금과 적금만 남기고 연금과 나머지는 버린다', () => {
   const r = S.pick(D);
   assert.deepEqual(Object.keys(r), ['at', 'people', 'items']);
   assert.deepEqual(r.people, ['가나', '다라']);
