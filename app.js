@@ -87,13 +87,15 @@
   // 시트의 "종류" 칸에 사람이 읽을 수 있게 적는다. 예: IRP, 매달 300000원, 안전 488770|정기예금
   const LIMITED = ['IRP', '퇴직연금'];     // 위험자산을 70%까지만 살 수 있는 계좌
   const KINDS = ['일반', '연금저축', 'IRP', '퇴직연금', 'ISA'], SAFE = /머니마켓|CD금리|KOFR|채권|국고채|국채|통안|단기채|예금|TDF/i;
+  // 연금은 노후에 함께 쓸 돈이라 공동으로 본다. 예전에 저절로 적힌 "주인 나"는 고른 것이 아니므로 따르지 않고, 고른 주인은 "소유 나"로 적는다
+  const ownerBy = (name, type) => (/아내/.test(name) ? '아내' : /공동|부부|추가저축|금현물|퇴직연금/.test(name) || ['연금저축', ...LIMITED].includes(type) ? '공동' : '나');
   function habit(a) {
     const k = a.kind || '', m = /매달 (?:\d+일 )?(\d+)원/.exec(k), type = k.split(',')[0].trim();
-    return { owner: /주인 (나|아내|공동)/.exec(k)?.[1] || (/아내/.test(a.name) ? '아내' : /공동|부부|추가저축|금현물/.test(a.name) ? '공동' : '나'), type: /퇴직연금/.test(a.name) && !LIMITED.includes(type) ? '퇴직연금' : KINDS.includes(type) ? type : '일반', amount: m ? +m[1] : 0, paid: +(/원금 (\d+)원/.exec(k)?.[1] || 0), paidAt: /원금 \d+원 (\d{4}-\d\d-\d\d)/.exec(k)?.[1] || '', safe: (/안전 (.*)$/.exec(k)?.[1] || '').split('|').filter(Boolean) };
+    return { owner: /소유 (나|아내|공동)/.exec(k)?.[1] || /주인 (아내|공동)/.exec(k)?.[1] || ownerBy(a.name, type), type: /퇴직연금/.test(a.name) && !LIMITED.includes(type) ? '퇴직연금' : KINDS.includes(type) ? type : '일반', amount: m ? +m[1] : 0, paid: +(/원금 (\d+)원/.exec(k)?.[1] || 0), paidAt: /원금 \d+원 (\d{4}-\d\d-\d\d)/.exec(k)?.[1] || '', safe: (/안전 (.*)$/.exec(k)?.[1] || '').split('|').filter(Boolean) };
   }
   // 퇴직연금은 표시해 둔 안전자산이 없으면 이름으로 본다
   const isSafe = (m, h) => (m.type === '퇴직연금' && !m.safe.length ? SAFE.test(h.name || '') : m.safe.includes(h.code || h.name));
-  const habitText = (h) => [h.type, h.owner ? `주인 ${h.owner}` : '', h.amount ? `매달 ${h.amount}원` : '', h.paid > 0 && h.paidAt ? `원금 ${h.paid}원 ${h.paidAt}` : '', LIMITED.includes(h.type) && h.safe.length ? `안전 ${h.safe.join('|')}` : ''].filter(Boolean).join(', ');
+  const habitText = (h) => [h.type, h.owner ? `소유 ${h.owner}` : '', h.amount ? `매달 ${h.amount}원` : '', h.paid > 0 && h.paidAt ? `원금 ${h.paid}원 ${h.paidAt}` : '', LIMITED.includes(h.type) && h.safe.length ? `안전 ${h.safe.join('|')}` : ''].filter(Boolean).join(', ');
   // 계산하기를 누른 계좌만 결과를 보여 준다. 금액 칸에는 마지막으로 적은 입금액을 미리 채운다
   function buying(a) {
     const c = view.calc[a.name]; if (!c) return null;
