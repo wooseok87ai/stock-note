@@ -77,9 +77,9 @@
     if (!(h.paid > 0) || !h.paidAt) {
       if (!data.paper?.past?.[a.name]?.length) return null;
       const l = assetPoints([a]), put = l.at(-1).base;
-      return { put, later: 0, since: l[0].date, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null, auto: true };
+      return { put, later: 0, since: startOf(a.name)?.from || l[0].date, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null, auto: true };
     }
-    const put = Assets.principal(h.paid, h.paidAt, data.trades, a.name);
+    const put = Assets.principal(h.paid, h.paidAt, counted(), a.name);
     return { put, later: put - h.paid, since: h.paidAt, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null };
   }
   const earnedText = (e) => `<b class="${tone(e.gain)}">${sign(e.gain)}${e.rate === null ? '' : ` (${pct(e.rate)})`}</b>`;
@@ -210,10 +210,20 @@
   }
 
   /* ---------- 자료 모으기. 위쪽에서 고른 계좌만 센다 ---------- */
-  let built = null, builtFrom = null;
+  let built = null, builtFrom = null, old = [], kept = [], keptFrom = null;
+  // iMac이 보낸 "새로 시작한 날"이 있는 계좌는 그 전의 거래를 계산에서 빼고 따로 보여 준다. 시트의 기록은 그대로 둔다
+  const startOf = (name) => data.paper?.start?.[name];
+  function counted() {
+    if (keptFrom?.[0] !== data.trades || keptFrom?.[1] !== data.paper) { const is = (t) => Assets.early(t, startOf(t.account)); kept = data.paper?.start ? data.trades.filter((t) => !is(t)) : data.trades; old = data.paper?.start ? ledgerRows(data.trades.filter(is)) : []; keptFrom = [data.trades, data.paper]; }
+    return kept;
+  }
+  const oldRows = () => { counted(); return old.filter(mine); };
+  const oldName = () => { const s = new Set(oldRows().map((t) => startOf(t.account).label || '이전 거래')); return s.size === 1 ? [...s][0] : '이전 거래'; };
+  const ledgerRows = (trades) => L.build(trades, data.holdings).rows.map((t) => ({ ...t, date: TradeDay.traded(t) })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).reverse();
   // 거래와 보유가 그대로면 앞서 계산한 손익을 다시 쓴다
   function ledger() {
-    if (builtFrom?.[0] !== data.trades || builtFrom?.[1] !== data.holdings) { built = L.build(data.trades, data.holdings).rows.map((t) => ({ ...t, date: TradeDay.traded(t) })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).reverse(); builtFrom = [data.trades, data.holdings]; }
+    const list = counted();
+    if (builtFrom?.[0] !== list || builtFrom?.[1] !== data.holdings) { built = ledgerRows(list); builtFrom = [list, data.holdings]; }
     return built;
   }
   const mine = (t) => !view.account || t.account === view.account, picked = () => data.accounts.filter((a) => !view.account || a.name === view.account);
@@ -251,12 +261,14 @@
     const who = list.map((a) => a.name), now = today(), real = (data.history || []).filter((r) => r.date < now), live = [], began = new Map();
     for (const r of data.history || []) if (!began.has(r.account) || r.date < began.get(r.account)) began.set(r.account, r.date);
     // 기록이 시작되기 전은 iMac이 거래를 되짚어 추정한 값으로 잇는다
-    const base = [...Assets.past(data.paper?.past, began, now), ...real], from = who.map((n) => began.get(n) || now).sort()[0] || now;
+    const base = [...Assets.past(data.paper?.past, began, now), ...real].filter((r) => !startOf(r.account) || r.date >= Assets.clean(startOf(r.account))), from = who.map((n) => began.get(n) || now).sort()[0] || now;
     for (const a of list) { const v = Assets.worth(a, data.holdings), was = (data.history || []).find((r) => r.date === now && r.account === a.name)?.value; if (v !== null || was !== undefined) live.push({ date: now, account: a.name, value: v ?? was }); }
     const typed = Object.fromEntries(list.map((a) => [a.name, habit(a)]).filter(([, h]) => h.paid > 0 && h.paidAt).map(([n, h]) => [n, { paid: h.paid, at: h.paidAt }]));
+    // 새로 시작한 계좌는 시작한 날부터 넣고 뺀 돈이 원금이다
+    for (const n of who) { const s = startOf(n); if (s && !(typed[n]?.at >= s.from)) typed[n] = { paid: 0, at: new Date(Date.parse(s.from) - 864e5).toISOString().slice(0, 10) }; }
     // 그래프에서만: 매매를 되짚을 수 없고 넣은 돈만 아는 계좌(IRP)는 그때까지의 원금을 금액으로 두어, 기록이 시작된 날 그래프가 갑자기 뛰지 않게 한다
-    if (fill) for (const n of onlyPaid(list)) for (const date of new Set(base.map((x) => x.date))) { const value = Assets.paidOn(typed[n].paid, typed[n].at, data.trades, n, date); if (value > 0 && date < (began.get(n) || now)) base.push({ date, account: n, value }); }
-    return Assets.points([...base, ...live], data.trades, who, typed).map((x) => (x.date < from ? { ...x, guess: true } : x));
+    if (fill) for (const n of onlyPaid(list)) for (const date of new Set(base.map((x) => x.date))) { const value = Assets.paidOn(typed[n].paid, typed[n].at, counted(), n, date); if (value > 0 && date < (began.get(n) || now)) base.push({ date, account: n, value }); }
+    return Assets.points([...base, ...live], counted(), who, typed).map((x) => (x.date < from ? { ...x, guess: true } : x));
   }
 
   // 고른 계좌가 모두 넣은 돈만 아는 계좌(IRP)인지. 이때 과거 금액은 계산한 순자산이 아니라 원금이다
@@ -472,7 +484,7 @@
       <section><div class="bar"><h2>계좌별로 보기</h2>${make}</div>
       ${pc.matches ? table(['계좌', '종류', '#순자산', '#비중', '#오늘', '#원금', '#누적 수익', '#수익률', '자료'], es.map(([x, e]) => [[`<button class="text" ${go(x.a)}>${esc(x.a.name)}</button>`, esc(habit(x.a).type), `<b>${won(x.total)}</b>`, total > 0 ? (x.total / total * 100).toFixed(1) + '%' : '', [sign(x.today), tone(x.today)], e ? won(e.put) : `<button class="text add" data-do="editPaid" data-name="${esc(x.a.name)}">원금 적기</button>`, e && !e.missing ? [sign(e.gain), tone(e.gain)] : '', e && !e.missing && e.rate !== null ? [pct(e.rate), tone(e.gain)] : '', [origin(x.a), 'note']], go(x.a)]))
         : `<ul class="list">${es.map(([x, e]) => `<li><button class="item" ${go(x.a)}><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small class="num">${e ? `원금 ${won(e.put)}` : '원금 적지 않음'}<br>오늘 <span class="${tone(x.today)}">${sign(x.today)}</span></small><small class="num ${e && !e.missing ? tone(e.gain) : ''}">${e && !e.missing ? `${sign(e.gain)}${e.rate === null ? '' : `<br>${pct(e.rate)}`}` : ''}</small></button></li>`).join('')}</ul>`}
-      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([, e]) => e?.auto))}</p></section>`;
+      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([x, e]) => e?.auto && !startOf(x.a.name)))}${es.filter(([x, e]) => e?.auto && startOf(x.a.name)).map(([x]) => ` ${esc(x.a.name)}: ${dot(startOf(x.a.name).from)}부터 넣고 뺀 돈만 셉니다.`).join('')}</p></section>`;
   }
   function accountPage(a) {
     const x = account(a), e = earned(a), h = holding([x], false), l = rowsAll(), coins = x.live.filter(coin), n = esc(a.name);
@@ -513,9 +525,9 @@
   }));
   function journal() {
     if (!ledger().length) return nothing();
-    const whole = inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || paidOut(t)) : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
+    const past = oldRows(), aged = view.flow === '3' && past.length > 0, whole = aged ? past : inYear(rowsAll()), flow = view.flow === '1', every = view.flow === '2' ? whole.filter((t) => t.credit || paidOut(t)) : whole, l = flow ? L.flows(every).list : every, s = L.summarize(every), sells = every.filter((t) => t.type === '매도' && Number.isFinite(t.pnl)), avg = (x) => (x.length ? add(x, (t) => t.pnl) / x.length : 0), win = avg(sells.filter((t) => t.pnl > 0)), lose = avg(sells.filter((t) => t.pnl < 0)), f = L.flows(every);
     const aside = (x, what) => (x.in || x.out ? `<p class="small">${what}은 위 금액에서 뺐습니다. 들어온 돈 ${won(x.in)}, 나간 돈 ${won(x.out)}.</p>` : '');
-    return `<div class="bar">${yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만'], ['2', '신용만']], view.flow || '')}
+    return `<div class="bar">${aged ? '<p class="soft intro">순자산, 원금, 손익 계산에서 뺀 거래입니다.</p>' : yearPick()}<div class="row"><button data-do="import">거래내역 넣기</button><button data-do="editTrade" data-id="">직접 적기</button></div></div>${seg('flow', [['', '거래 모두'], ['1', '입출금만'], ['2', '신용만'], ...(past.length ? [['3', oldName()]] : [])], view.flow === '3' && !past.length ? '' : view.flow || '')}
       ${flow ? `<dl class="figs three">${fig('더 넣은 돈', sign(f.cash.in - f.cash.out), '입금에서 출금을 뺌')}${fig('넣은 돈', won(f.cash.in))}${fig('뺀 돈', won(f.cash.out))}</dl>${aside(f.moved, '증권사 안의 내 계좌 사이에서 옮긴 돈(대체)')}${aside(f.offer, '공모주 청약에 넣고 돌려받은 돈')}`
         : `<dl class="figs">${fig('이익으로 판 횟수', `${s.wins} / ${sells.length}`, sells.length ? `${(s.wins / sells.length * 100).toFixed(0)}%` : '')}${fig('이익일 때 평균', sign(win), '', tone(win))}${fig('손실일 때 평균', sign(lose), '', tone(lose))}${fig('수수료와 세금', won(s.fee + s.tax))}</dl>`}
       <section>${l.length ? (pc.matches ? tradeTable : tradeList)(l.slice(0, view.limit)) : '<p>이 기간에는 기록이 없습니다.</p>'}${l.length > view.limit ? `<button data-do="more">더 보기 (${l.length - view.limit}건 남음)</button>` : ''}</section>`;
@@ -529,10 +541,11 @@
     const region = listed(), all = ledger(), pick = (r) => all.filter((t) => t.type === '배당' && region(t) === r).map((t) => ({ 날짜: t.date, 계좌: t.account, 종목: t.name || t.code, '세금 전': L.gross(t), 세금: +t.tax || 0, '받은 금액': dividendOf(t), ...(r === '해외' ? { '받은 달러': dollarsOf(t) === null ? '' : +dollarsOf(t).toFixed(2), 환율: dollarsOf(t) === null ? '' : t.price } : {}) }));
     const months = new Map(); for (const t of all) { const k = t.date.slice(0, 7); if (!months.has(k)) months.set(k, []); months.get(k).push(t); }
     const keep = view.account; view.account = ''; const worth = Assets.monthly(assetPoints()); view.account = keep;
+    const line = (t) => ({ 날짜: t.date, 계좌: t.account, 구분: t.type, 종목코드: t.code, 종목: t.name, 수량: t.qty || '', 단가: t.type === '배당' ? '' : t.price || '', 금액: L.gross(t), 수수료: +t.fee || 0, 세금: +t.tax || 0, 손익: Number.isFinite(t.pnl) ? Math.round(t.pnl) : '', 메모: t.memo });
     return { '배당금(국내 상장)': pick('국내'), '배당금(해외 상장)': pick('해외'), 월간손익: [...months].map(([k, l]) => { const p = profit(l); return { 달: k, '판 손익': Math.round(p.pnl), 배당금: Math.round(p.dividend), 이자: Math.round(p.interest), 합계: Math.round(p.total) }; }),
       자산기록: worth.reverse().map((x) => ({ 달: x.month, 기준일: x.date, 순자산: x.value, '넣은 돈': x.put ?? '', '투자 손익': x.gain ?? '' })),
       보유종목: data.holdings.filter((h) => h.qty).map(L.valueOf).map((h) => ({ 계좌: h.account, 종목코드: h.code, 종목: h.name, 수량: h.qty, '평균 단가': h.avg, 현재가: h.use ?? '', 평가금액: h.value === null ? '' : Math.round(h.value), 손익: h.gain === null ? '' : Math.round(h.gain), '목표 비중(%)': h.target ?? '' })),
-      거래기록: all.map((t) => ({ 날짜: t.date, 계좌: t.account, 구분: t.type, 종목코드: t.code, 종목: t.name, 수량: t.qty || '', 단가: t.type === '배당' ? '' : t.price || '', 금액: L.gross(t), 수수료: +t.fee || 0, 세금: +t.tax || 0, 손익: Number.isFinite(t.pnl) ? Math.round(t.pnl) : '', 메모: t.memo })) };
+      거래기록: all.map(line), ...(counted() && old.length ? { '거래기록(계산에서 뺀 것)': old.map(line) } : {}) };
   }
   function setting() {
     if (!window.XLSX) script('vendor/xlsx.full.min.js').catch(() => {});      // 누르자마자 저장할 수 있게 미리 받는다

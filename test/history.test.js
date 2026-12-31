@@ -67,3 +67,14 @@ test('점을 솎아도 원금이 남는다', () => {
   const l = Array.from({ length: 200 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10), value: i, base: i * 2 })), t = require('../lib/curve.js').thin(l, false).list;
   assert.ok(t.length < 30 && t.every((x) => x.base === x.value * 2));
 });
+
+test('새로 시작한 계좌는 옛 돈의 거래와 그때의 순자산을 뺀다', () => {
+  const rule = { from: '2025-01-10', skip: [['2025-01-10', '매도'], ['2025-01-14', '출금']] };
+  const trades = [['2024-05-01', '입금', 900], ['2025-01-10', '입금', 500], ['2025-01-10', '매도', 300], ['2025-01-10', '매수', 400], ['2025-01-14', '출금', 300], ['2025-02-03', '입금', 100], ['2025-03-03', '출금', 50]].map(([date, type, amount]) => ({ account: '금', date, type, amount }));
+  const kept = trades.filter((t) => !H.early(t, rule));
+  assert.deepEqual(kept.map((t) => t.amount), [500, 400, 100, 50]);
+  assert.equal(H.clean(rule), '2025-01-14');
+  assert.equal(H.early(trades[0], undefined), false);
+  const p = H.points([{ account: '금', date: '2025-01-17', value: 520 }, { account: '금', date: '2025-03-31', value: 600 }], kept, ['금'], { 금: { paid: 0, at: '2025-01-09' } });
+  assert.deepEqual(p.map((x) => x.base), [500, 550]);
+});

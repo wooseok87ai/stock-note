@@ -846,6 +846,8 @@ def cmd_run(args) -> int:
     except Exception as e:                     # 모의투자 판이 바뀌어도 거래와 잔고는 보낸다
         paper, failed = None, True
         print(f"모의투자 결과를 읽지 못했습니다: {type(e).__name__}: {e}")
+    if paper and isinstance(conf.get("start"), dict):    # 주인이나 쓰임이 바뀐 계좌를 새로 시작한 날. {계좌 이름: {"from": 날짜, "skip": [[날짜, 구분]], "label": 옛 거래의 이름}}
+        paper = {**paper, "start": conf["start"]}
     if paper and (past := read_past(args.home, conf, today)):    # 모의투자 결과와 같은 칸에 넣어 시트 스크립트를 바꾸지 않아도 되게 한다
         paper = fit(paper, past)
     out = send(conf, {"action": "sync", "accounts": accounts, "paper": paper})
