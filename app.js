@@ -53,9 +53,9 @@
   }
   async function loadHome() {
     if (!home || sample) return;
-    const was = JSON.stringify([saved?.items, homeBad]);
+    const was = JSON.stringify([saved?.items, saved?.paid, homeBad]);
     try { const got = await readHome(home); if (!home || sample) return; saved = got; store(SAVED, saved); homeBad = ''; } catch (e) { homeBad = e.message; }
-    if (JSON.stringify([saved?.items, homeBad]) !== was && !dialog.open) render();
+    if (JSON.stringify([saved?.items, saved?.paid, homeBad]) !== was && !dialog.open) render();
   }
   // 고른 사람의 예적금. 투자 계좌 하나만 볼 때는 없다
   const deposits = () => (view.account ? [] : (saved?.items || []).filter(Savings.isDeposit).map((x) => ({ ...x, who: Savings.ownerOf(x.owner, sample ? '나' : home?.me) })).filter((x) => !view.who || x.who === view.who));
@@ -111,6 +111,12 @@
     const put = Assets.principal(h.paid, h.paidAt, counted(), a.name);
     return { put, later: put - h.paid, since: h.paidAt, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null };
   }
+  // 이름이 같은 계좌만 가계부의 원금과 견준다. 한쪽에만 있는 계좌는 일부러 뺀 것일 수 있어 말하지 않는다
+  const matched = (list) => (saved?.paid || []).flatMap((p) => {
+    const a = list.find((x) => x.name === p.name), e = a && earned(a); if (!e) return [];
+    return [{ name: a.name, put: e.put, book: p.sum, ...Savings.compare({ put: e.put, book: p.sum, last: saved.last, today: today(), flows: counted().filter((t) => t.account === a.name).map((t) => ({ date: t.date, sum: Assets.flow(t) })) }) }];
+  });
+  const gapText = (m) => (m.state === 'same' ? '같습니다' : m.state === 'wait' ? (m.gap > 0 ? `${+m.since.slice(5, 7)}월 ${+m.since.slice(8)}일부터의 기록을 가계부에 적으면 맞습니다` : '가계부에 먼저 적은 입금을 기다립니다') : `${m.gap > 0 ? '폴리오' : '가계부'}가 ${won(Math.abs(m.gap))} 많습니다`);
   const earnedText = (e) => `<b class="${tone(e.gain)}">${sign(e.gain)}${e.rate === null ? '' : ` (${pct(e.rate)})`}</b>`;
   const lastDeposit = (a) => data.trades.filter((t) => t.account === a.name && t.type === '입금' && t.source === '직접').reduce((m, t) => (!m || t.date >= m.date ? t : m), null)?.amount || habit(a).amount || '';
   const calcForm = (a, b) => { const v = b ? b.amount || '' : lastDeposit(a); return `<form data-form="calc" data-name="${esc(a.name)}"><div class="calc"><label>${habit(a).amount ? '이번 달 넣을 금액(원)' : '넣을 금액(원)'}<input name="amount" inputmode="numeric" value="${v === '' ? '' : cnt(v)}"></label><button class="main">계산하기</button></div><p class="msg bad" role="status"></p></form>`; };
@@ -444,7 +450,7 @@
     const div = l.filter((t) => t.type === '배당'), tops = group(div, (t) => t.name || t.code, dividendOf).slice(0, 5), byYear = [...new Set(l.map((t) => t.date.slice(0, 4)))].map((y) => [y, profit(l.filter((t) => t.date.startsWith(y)))]);
     const places = view.account ? '' : `<section><h2>계좌별 순자산</h2>${shares(list.map((x) => [x.a.name, x.total, `오늘 <span class="${tone(x.today)}">${sign(x.today)}</span>`]).concat(kept ? [['예적금', kept, `${save.length}개`]] : []).sort((a, b) => b[1] - a[1]), total + kept)}</section>`;
     const check = `<section><h2>이번 달 확인할 것</h2><div id="todo">${todo()}</div></section>`;
-    return `<div class="lead-row"><div class="hero"><div class="sums"><div><p>순자산${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total + kept)}</p>${kept ? `<p class="num">투자 ${won(total)}, 예적금 ${won(kept)}</p>` : ''}<p>${kept ? '투자 ' : ''}오늘 <b class="${tone(sum('today'))}">${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p></div>${ready ? worthKey(pts.at(-1)) : ''}</div>
+    return `<div class="lead-row"><div class="hero"><div class="sums"><div><p>${kept ? '투자와 예적금' : view.account ? '순자산' : '투자 순자산'}${debt ? ' (신용으로 빌린 돈을 뺀 금액)' : ''}</p><p class="big num">${won(total + kept)}</p>${kept ? `<p class="num">투자 ${won(total)}, 예적금 ${won(kept)}</p>` : ''}<p>${kept ? '투자 ' : ''}오늘 <b class="${tone(sum('today'))}">${sign(sum('today'))}</b>${prev && prev.value > 0 ? `, 지난달 말보다 <b>${sign(total - prev.value)} (${pct(total / prev.value - 1)})</b>` : ''}</p></div>${ready ? worthKey(pts.at(-1)) : ''}</div>
       <div class="top">${seg('hero', [['asset', `${kept ? '투자 ' : ''}순자산과 원금`], ['profit', '누적 확정 손익']], mode)}${spanPick()}</div>${spanForm((mode === 'asset' ? whole[0]?.date : l.at(-1)?.date) || today(), mode === 'asset' ? spanSum(picked()) : line.length > 1 ? `<p class="spansum num">${dot(line[0].date)} ~ ${dot(line.at(-1).date)}<span>확정 손익 <b class="${tone(line.at(-1).value - line[0].value + line[0].day)}">${sign(line.at(-1).value - line[0].value + line[0].day)}</b></span></p>` : '')}${graph}</div>${pc.matches ? check : ''}</div>
       ${missing ? noPrice(list) : ''}
       <dl class="figs">${fig('총 손익', sign(p.total + gain), first ? `${dot(first.slice(0, 7))}부터의 기록` : '', tone(p.total + gain))}${fig('매도 손익', sign(p.pnl), p.unknown ? `산 기록이 모자란 ${p.unknown}건 제외` : '수수료와 세금 뺀 값', tone(p.pnl))}${fig('받은 배당금', won(p.dividend), Math.round(p.interest) ? `이자 ${sign(p.interest)} 별도` : '세금 뺀 값')}${fig('평가 손익', sign(gain), sum('cost') ? pct(gain / sum('cost')) : '', tone(gain))}</dl>
@@ -463,6 +469,7 @@
       if (!a.autoAt && (h.amount || puts.some((t) => t.date.slice(0, 7) < month && Date.parse(today()) - Date.parse(t.date) < 70 * 864e5))) out.push([put > 0 && put >= h.amount, `${a.name} ${when} 납입`, put ? `${won(put)} 넣음` : '아직 적은 입금이 없습니다', 'pension', '살 수량 보기']);
       if (targets(a.name)) { const { r } = plan(a), off = r.rows.filter((i) => i.over || i.under); out.push([!r.errors.length && !off.length, `${a.name} 비중`, r.errors.length ? r.errors.join(' ') : off.length ? off.map((i) => `${i.name} ${(i.weight * 100).toFixed(0)}% (목표 ${+(i.target * 100).toFixed(1)}%)`).join(', ') : '모두 정한 범위 안에 있습니다', 'pension', '자세히']); }
     }
+    for (const m of matched(picked())) if (m.state === 'check') out.push([false, `${m.name} 원금이 가계부와 다릅니다`, gapText(m), 'accounts', '견주어 보기']);
     out.sort((x, y) => x[0] - y[0]);
     return out.length ? `<ul class="todo">${out.map(([ok, t, s, to, go]) => `<li class="${ok ? '' : 'look'}">${icon(ok ? 'ok' : 'look')}<div><b>${esc(t)}</b><br><small>${esc(s)}</small></div><a href="#${to}">${go}</a></li>`).join('')}</ul>` : '<p class="soft">지금은 확인할 것이 없습니다.</p>';
   }
@@ -536,7 +543,13 @@
       <section><div class="bar"><h2>계좌별로 보기</h2>${make}</div>
       ${pc.matches ? table(['계좌', '주인', '종류', '#순자산', '#비중', '#오늘', '#원금', '#원금 대비 손익', '#수익률', '자료'], es.map(([x, e]) => [[`<button class="text" ${go(x.a)}>${esc(x.a.name)}</button>`, habit(x.a).owner, esc(habit(x.a).type), `<b>${won(x.total)}</b>`, total > 0 ? (x.total / total * 100).toFixed(1) + '%' : '', [sign(x.today), tone(x.today)], e ? won(e.put) : `<button class="text add" data-do="editPaid" data-name="${esc(x.a.name)}">원금 적기</button>`, e && !e.missing ? [sign(e.gain), tone(e.gain)] : '', e && !e.missing && e.rate !== null ? [pct(e.rate), tone(e.gain)] : '', [origin(x.a), 'note']], go(x.a)]))
         : `<ul class="list">${es.map(([x, e]) => `<li><button class="item" ${go(x.a)}><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small class="num">${habit(x.a).owner}, ${e ? `원금 ${won(e.put)}` : '원금 적지 않음'}<br>오늘 <span class="${tone(x.today)}">${sign(x.today)}</span></small><small class="num ${e && !e.missing ? tone(e.gain) : ''}">${e && !e.missing ? `${sign(e.gain)}${e.rate === null ? '' : `<br>${pct(e.rate)}`}` : ''}</small></button></li>`).join('')}</ul>`}
-      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([x, e]) => e?.auto && !startOf(x.a.name)))}${es.filter(([x, e]) => e?.auto && startOf(x.a.name)).map(([x]) => ` ${esc(x.a.name)}: ${dot(startOf(x.a.name).from)}부터 넣고 뺀 돈만 셉니다.`).join('')}</p></section>${savingCard()}`;
+      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([x, e]) => e?.auto && !startOf(x.a.name)))}${es.filter(([x, e]) => e?.auto && startOf(x.a.name)).map(([x]) => ` ${esc(x.a.name)}: ${dot(startOf(x.a.name).from)}부터 넣고 뺀 돈만 셉니다.`).join('')}</p></section>${matchCard()}${savingCard()}`;
+  }
+  function matchCard() {
+    const l = matched(picked()); if (!l.length) return '';
+    const mark = (m) => (m.state === 'check' ? `<b>${esc(gapText(m))}</b>` : esc(gapText(m)));
+    return `<section><h2>가계부와 원금 견주기</h2>${pc.matches ? table(['계좌', '#폴리오 원금', '#가계부 원금', '#차이', '상태'], l.map((m) => [[esc(m.name), won(m.put), won(m.book), m.state === 'same' ? '-' : sign(m.gap), [mark(m), 'note']]]))
+      : `<ul class="rows">${l.map((m) => `<li><b>${esc(m.name)}</b><b class="num">${m.state === 'same' ? won(m.put) : sign(m.gap)}</b><small>${mark(m)}</small></li>`).join('')}</ul>`}</section>`;
   }
   function accountPage(a) {
     const x = account(a), e = earned(a), h = holding([x], false), l = rowsAll(), coins = x.live.filter(coin), n = esc(a.name);
@@ -561,7 +574,7 @@
     const l = bySize(), sum = add(l, (x) => x.balance), all = Savings.OWNERS.map((o) => [o, add(l.filter((x) => x.who === o), (x) => x.balance)]).filter((x) => x[1]), invest = add(picked().map(account), (x) => x.total);
     const goal = (x) => (x.target > 0 ? Math.min(1, x.balance / x.target) : null);
     return `${homeBad ? `<p class="warnbox">${esc(homeBad)} 마지막으로 받은 예적금을 보여 드립니다.</p>` : ''}
-      <dl class="figs three">${fig('예적금', won(sum), `${l.length}개`)}${fig('투자', won(invest))}${fig('모두 더한 순자산', won(sum + invest), sum + invest > 0 ? `예적금 비중 ${(sum / (sum + invest) * 100).toFixed(1)}%` : '')}</dl>
+      <dl class="figs three">${fig('예적금', won(sum), `${l.length}개`)}${fig('투자', won(invest))}${fig('투자와 예적금', won(sum + invest), sum + invest > 0 ? `예적금 비중 ${(sum / (sum + invest) * 100).toFixed(1)}%` : '')}</dl>
       <div class="cols"><section><h2>예적금 목록</h2>${l.length ? `<ul class="rows">${l.map((x) => `<li><b>${esc(x.name)}</b><b class="num">${won(x.balance)}</b><small>${about(x)}</small><small class="num">${goal(x) === null ? '' : `목표 ${won(x.target)}의 ${Math.floor(goal(x) * 100)}%`}</small>${goal(x) === null ? '' : `<div class="track"><i style="width:${(goal(x) * 100).toFixed(1)}%"></i></div>`}</li>`).join('')}</ul>` : `<p class="soft">${view.who ? `가계부에 ${whoseText()} 예적금이 없습니다.` : '가계부의 저축 관리 탭에 예적금이 없습니다.'}</p>`}</section>
       ${!view.who && all.length > 1 ? `<section><h2>주인별</h2>${shares(all.sort((a, b) => b[1] - a[1]), sum)}</section>` : ''}</div>
       <p class="small">부부 가계부의 저축 관리 탭에서 고치면 여기에 반영됩니다.${sample ? '' : ' <button class="text" data-do="dropHome">가계부 연결 끊기</button>'}</p>`;
@@ -570,7 +583,7 @@
   const homeKeys = () => { const c = load('dash.conf.v1'); return c?.url && c?.key ? { url: c.url, key: c.key } : null; };
   function homeForm() {
     const same = homeKeys(), msg = '<p class="msg bad" role="status"></p>', typed = `<form data-form="home"><label>가계부 스크립트 주소<input name="url" type="url" autocomplete="off" placeholder="https://script.google.com/…/exec" required></label><label>가계부 접속 키<input name="key" type="password" autocomplete="off" required></label>${msg}<button class="${same ? '' : 'main'}">연결하기</button></form>`;
-    return `<section><h2>부부 가계부를 연결해 주세요</h2><p>예적금은 가계부의 저축 관리 탭에만 적고, 여기서는 읽어서 보여 줍니다. 생활비 같은 다른 내용은 저장하지 않습니다.</p>${same ? `<form data-form="home" data-same="1">${msg}<button class="main">이 기기의 가계부로 연결하기</button></form><details><summary>주소와 키를 직접 적기</summary>${typed}</details>` : typed}</section>`;
+    return `<section><h2>부부 가계부를 연결해 주세요</h2><p>예적금은 가계부의 저축 관리 탭에만 적고, 여기서는 읽어서 보여 줍니다. 투자 계좌는 원금이 서로 같은지만 견줍니다. 생활비 같은 다른 내용은 저장하지 않습니다.</p>${same ? `<form data-form="home" data-same="1">${msg}<button class="main">이 기기의 가계부로 연결하기</button></form><details><summary>주소와 키를 직접 적기</summary>${typed}</details>` : typed}</section>`;
   }
   async function connectHome(form) {
     if (sample) throw new Error('예시에서는 연결할 수 없습니다.');
