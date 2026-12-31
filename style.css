@@ -206,3 +206,4 @@ form.span button{min-height:44px}
 .fills{list-style:none;margin:16px 0 14px;padding:0}.fills li{display:grid;grid-template-columns:minmax(0,1fr) 110px 160px;gap:4px 12px;align-items:end;border-top:1px solid var(--line);padding:12px 0}.fills p{margin:0;align-self:center;line-height:1.5}.fills p small{display:block}.fills input{text-align:right}
 @media(max-width:600px){.fills li{grid-template-columns:2fr 3fr}.fills p{grid-column:1/-1}}
 @media(max-width:560px){#app>.seg button,main>.seg button{padding:0 10px;font-size:14px}}
+main button.fold{display:flex;width:100%;min-height:44px;margin-top:4px}button.fold::after{content:"";width:7px;height:7px;margin:-4px 0 0 9px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}button.fold[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}

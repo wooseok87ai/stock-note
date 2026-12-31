@@ -10,7 +10,7 @@
   const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   const store = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 공간이 없으면 화면만 보여 준다 */ } };
   let conf = load(CONF), data = conf ? load(DATA) : null, sample = false, busy = false, pending = null;
-  const view = { calc: {}, year: '', account: '', month: '', q: '', limit: 60, span: 365, sort: 'value', hero: '' };
+  const view = { calc: {}, divs: {}, year: '', account: '', month: '', q: '', limit: 60, span: 365, sort: 'value', hero: '' };
 
   /* ---------- 시트와 주고받기 ---------- */
   async function api(body, c = conf) {
@@ -431,12 +431,13 @@
     const side = (us) => {
       const mine = l.filter((t) => (region(t) === '해외') === us), sum = add(mine, dividendOf), paid = add(mine, dollarsOf), blank = us ? mine.filter((t) => dollarsOf(t) === null).length : 0, key = (t) => t.name || t.code;
       const both = (won_, usd_) => (us && usd_ ? [bucks(usd_), won(won_)] : [won(won_), '']), top = both(sum, paid);
-      const list = group(mine, key, dividendOf).map(([name, v]) => {
+      const names = group(mine, key, dividendOf), fold = us ? 'us' : 'kr', open = view.divs[fold], rest = names.length - 5;
+      const list = (open ? names : names.slice(0, 5)).map(([name, v]) => {
         const got = mine.filter((t) => key(t) === name), m = both(v, add(got, dollarsOf));
         return `<li><div class="item"><b>${esc(name)}</b><b class="num">${m[0]}</b><small class="num">${got[0].code ? `${esc(got[0].code)}, ` : ''}최근 ${dot(got[0].date)}, ${got.length}번</small><small class="num">${m[1]}</small></div></li>`;
       }).join('');
       return `<section><div class="head"><h2>${us ? '달러' : '원화'} 배당금</h2><button data-do="editTrade" data-id="" data-kind="${us ? '달러 배당' : '배당'}">적기</button></div><p class="sum num">${top[0]}</p><p class="soft num">${us ? top[1] || (sum ? '받은 달러 금액은 아직 없습니다' : '') : ''}</p>
-        ${list ? `<ul class="list divs">${list}</ul>` : '<p class="soft">이 기간에 받은 배당금이 없습니다.</p>'}${blank && paid ? `<p class="small">${blank}건은 달러 금액이 없어 원화 합계에만 더했습니다.</p>` : ''}</section>`;
+        ${list ? `<ul class="list divs">${list}</ul>${rest > 0 ? `<button class="text fold" data-do="foldDivs" data-k="${fold}" aria-expanded="${!!open}">${open ? '접기' : `${rest}종목 더 보기`}</button>` : ''}` : '<p class="soft">이 기간에 받은 배당금이 없습니다.</p>'}${blank && paid ? `<p class="small">${blank}건은 달러 금액이 없어 원화 합계에만 더했습니다.</p>` : ''}</section>`;
     };
     const sums = total ? `<div class="two lead"><section><h2>${ym(best.month)}에 가장 많이 받았습니다</h2><div class="keys"><span style="--c:var(--s1)">원화</span><span style="--c:var(--s2)">달러</span></div>${chart('divs', (b) => columns(b, ms, (x) => [[x.kr, 'var(--s1)'], [x.us, 'var(--s2)']], `배당금 합계 ${won(total)}`, (x) => `${ym(x.month)}<br><b>${won(x.kr + x.us)}</b><br>원화 ${won(x.kr)}<br>달러 ${won(x.us)}`))}</section>
       <section><h2>모두 더하면</h2><dl class="figs plain">${fig('원화로 합친 금액', won(total), past > 0 ? `작년 같은 때보다 ${pct(total / past - 1)}` : '')}${fig(view.year ? '한 달 평균' : '한 해 평균', won(total / (ms.length || 1)))}${fig('원화 배당금', won(kr), div(kr))}${fig('달러 배당금', won(total - kr), div(total - kr))}</dl></section></div>` : '';
@@ -865,7 +866,7 @@
     dropTrade: (el) => confirmed(el, '한 번 더 누르면 지웁니다') && run(el, () => save({ trades: data.trades.filter((t) => t.id !== $('form', dialog).dataset.id) })),
     // span은 숫자, 나머지는 글자로 둔다
     set: (el) => { const { k, v } = el.dataset; if (v === 'set' && view.span !== 'set') { view.from = view.from || spanStart() || new Date(Date.parse(today()) - 365 * 864e5).toISOString().slice(0, 10); view.to = view.to || today(); } view[k] = k === 'span' && v !== 'set' ? +v : v; view.limit = 60; render(); $(`[data-do="set"][data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
-    month: (el) => { view.month = view.month === el.dataset.k ? '' : el.dataset.k; render(); if (view.month) $('#detail')?.scrollIntoView({ block: 'center' }); }, more: () => { view.limit += 100; render(); },
+    month: (el) => { view.month = view.month === el.dataset.k ? '' : el.dataset.k; render(); if (view.month) $('#detail')?.scrollIntoView({ block: 'center' }); }, more: () => { view.limit += 100; render(); }, foldDivs: (el) => { view.divs[el.dataset.k] = !view.divs[el.dataset.k]; render(); },
     pickAccount: (el) => { view.account = el.dataset.name; view.month = ''; view.limit = 60; render(); scrollTo(0, 0); }, menu: more, excel,
     copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = '복사했습니다'; } catch { el.textContent = '복사가 막혀 있습니다'; } },
   };
