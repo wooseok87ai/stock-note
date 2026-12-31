@@ -35,7 +35,7 @@ details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;f
 [hidden]{display:none!important}
 .item>small:nth-child(odd){white-space:normal}.item>:nth-child(even){white-space:nowrap}dl.stats dd{white-space:normal}dl.stats dd span{white-space:nowrap}
 .big+p,.orders h2+p{margin-top:8px}td:nth-child(2){white-space:nowrap}textarea+*{margin-top:8px}label+p.small{margin-top:8px}section>details:first-child{border:0;padding:0}
-form:not([data-kind=IRP]) .irp{display:none}.check{display:flex;gap:8px;align-items:center}.check input{width:20px;height:20px;min-height:0;flex:none;margin:0}
+form:not([data-kind=IRP],[data-kind=퇴직연금]) .irp{display:none}.check{display:flex;gap:8px;align-items:center}.check input{width:20px;height:20px;min-height:0;flex:none;margin:0}
 .orders label{color:inherit}
 .pick{display:flex}.pick button{min-height:40px;padding:0 14px;border-radius:0}.pick button:first-child{border-radius:6px 0 0 6px}.pick button:last-child{border-radius:0 6px 6px 0;border-left:0}.pick button[aria-pressed=true]{background:var(--panel);border-color:var(--panel);color:var(--on)}dd small{font-size:13px;font-weight:400;color:var(--soft)}
 .calc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end;margin-top:8px}form[data-form=calc]{margin:16px 0}form[data-form=calc] .msg:empty{display:none}

@@ -109,3 +109,11 @@ test('합친 계산: 무작위 1만 번에도 현금과 범위, 위험자산 한
     if (r.rows.slice(0, 3).some((x) => x.move > 0)) assert.ok(r.rows.slice(0, 3).reduce((a, x) => a + x.weightAfter, 0) <= limit + 1e-9);
   }
 });
+
+test('합친 계산: 위험자산 목표가 딱 70%여도 매도 뒤 매수가 한도를 넘지 않는다', () => {
+  for (const [qty, add] of [[[100, 120, 430, 350], 0], [[100, 120, 430, 350], 500000], [[90, 200, 460, 250], 200000], [[120, 200, 420, 260], 3000000]]) {
+    const r = R.mix({ items: items(qty, [1e4, 1e4, 1e4, 1e4], [.2, .1, .4, .3], [3]), cash: 0, add, band: .05, riskLimit: .7 }), now = (qty[0] + qty[1] + qty[2]) * 1e4 / r.total;
+    assert.ok(r.rows.slice(0, 3).reduce((s, x) => s + x.weightAfter, 0) <= Math.max(.7, now) + 1e-9);
+    if (r.rows.slice(0, 3).some((x) => x.move > 0)) assert.ok(r.rows.slice(0, 3).reduce((s, x) => s + x.weightAfter, 0) <= .7 + 1e-9);
+  }
+});
