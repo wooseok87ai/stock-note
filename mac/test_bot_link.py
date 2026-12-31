@@ -151,6 +151,13 @@ def test_every_bundle_has_its_signal_and_shares(bot):
     g = b.look(bot, NOW)["bundles"]
     assert [x["zone"] for x in g] == ["파는", "사는", "그대로 두는"] and [x["line"][:4] for x in g] == ["SOXX", "QQQ ", "SPY "]
     assert g[1]["codes"] == [["QQQM", 3], ["QLD", 0]] and g[1]["units"] == 1 and [x["pot"] for x in g] == [3000, 3000, 4000]
+    for k, v in (("nasdaq:ahead", 2), ("sp:ahead", 1)):        # 일봉 신호보다 먼저 산 조각
+        db.execute("INSERT INTO meta VALUES(?,?)", (k, json.dumps(v)))
+    db.commit()
+    assert [x["units"] for x in b.look(bot, NOW)["bundles"]] == [0, 2, 1]
+    db.execute("UPDATE meta SET value='0' WHERE key='nasdaq:ahead'")
+    db.commit()
+    assert [x["units"] for x in b.look(bot, NOW)["bundles"]] == [0, 1, 1]
 
 
 def test_parked_dollars_and_prices(bot, monkeypatch):

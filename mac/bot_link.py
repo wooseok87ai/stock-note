@@ -76,8 +76,8 @@ def read_book(path: Path) -> dict | None:
     pots, bundles = meta.get("pots") or {"semi": meta.get("capital")}, []
     for key in meta.get("weights") or {"semi": 1}:
         if key in BUNDLES:
-            name, signal, codes, split = BUNDLES[key]
-            bundles.append({"name": name, "signal": signal, "pot": round(float(pots.get(key) or 0), 2), "units": (meta.get(split) or {}).get("units", 0),
+            name, signal, codes, split = BUNDLES[key]        # 일봉 신호보다 먼저 산 조각(ahead)이 더 많으면 그 수를 보인다. 매매 프로그램의 shown_units와 같다
+            bundles.append({"name": name, "signal": signal, "pot": round(float(pots.get(key) or 0), 2), "units": max((meta.get(split) or {}).get("units", 0), meta.get(split.replace("split", "ahead")) or 0),
                             "codes": [[c, held.get(c, {"qty": 0})["qty"]] for c in codes]})
     return {"capital": meta.get("capital"), "bundles": bundles, "park": bool(meta.get("park")), "cash": round(cash, 2), "asking": meta.get("asking") or 0, "closing": bool(meta.get("closing")),
             "held": [{"code": c, "qty": h["qty"], "avg": round(h["cost"] / h["qty"], 2)} for c, h in held.items() if h["qty"] > 0],
