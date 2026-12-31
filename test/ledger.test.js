@@ -70,3 +70,10 @@ test('신용으로 사고판 것은 표시만 따로 두고 같은 종목으로 
   assert.deepEqual(rows.map((r) => [r.name, !!r.credit]), [['삼성전자', true], ['삼성전자', false], ['삼성전자', true]]);
   assert.deepEqual([rows[2].pnl, positions.length, positions[0].name], [30, 1, '삼성전자']);
 });
+test('매달 돈을 보통 며칠에 넣는지 본다', () => {
+  const d = (...l) => l.map((date) => ({ date }));
+  assert.equal(L.payDay(d('2026-09-28', '2026-10-27', '2026-11-27', '2026-12-24'), '2026-12'), 27);
+  assert.equal(L.payDay(d('2026-11-27', '2026-11-05'), '2026-12'), 5);
+  assert.equal(L.payDay(d('2026-12-24'), '2026-12'), 1);
+  assert.equal(L.payDay([], '2026-12'), 1);
+});
