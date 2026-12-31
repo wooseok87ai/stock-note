@@ -580,6 +580,23 @@ def extra_past(home: Path, out: dict) -> dict:
     return {**out, **good}
 
 
+def fund_prices(funds: dict) -> dict:
+    """펀드의 마지막 기준가(1,000좌 값). {이름: [가격, 날짜]}. 못 받은 펀드는 빼고 보낸다."""
+    out = {}
+    for name, code in funds.items():
+        try:
+            res = requests.get("https://m.stock.naver.com/front-api/fund/detail", params={"fundCode": code}, timeout=20,
+                               headers={"User-Agent": "Mozilla/5.0", "Referer": "https://m.stock.naver.com/"})
+            got = res.json()["result"]
+            price, day = float(got["basePrice"]), date.fromisoformat(got["tradeDate"])
+            if price > 0:
+                out[name] = [price, day.isoformat()]
+        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+            print(f"펀드 기준가를 받지 못했습니다: {type(e).__name__}")
+    print(f"펀드 기준가 {len(out)}/{len(funds)}개를 받았습니다.")
+    return out
+
+
 def fit(paper: dict, past: dict) -> dict:
     """시트 한 칸에 들어가게 한다(5만 자까지). 길면 과거 순자산을 월말만 남기고, 그래도 길면 뺀다."""
     size = lambda p: len(json.dumps(p, ensure_ascii=False, separators=(",", ":")))
@@ -848,6 +865,8 @@ def cmd_run(args) -> int:
         print(f"모의투자 결과를 읽지 못했습니다: {type(e).__name__}: {e}")
     if paper and isinstance(conf.get("start"), dict):    # 주인이나 쓰임이 바뀐 계좌를 새로 시작한 날. {계좌 이름: {"from": 날짜, "skip": [[날짜, 구분]], "label": 옛 거래의 이름}}
         paper = {**paper, "start": conf["start"]}
+    if paper and isinstance(conf.get("funds"), dict):    # 구글에 시세가 없는 펀드. {앱의 종목 이름: 펀드 코드}
+        paper = {**paper, "nav": fund_prices(conf["funds"])}
     if paper and (past := read_past(args.home, conf, today)):    # 모의투자 결과와 같은 칸에 넣어 시트 스크립트를 바꾸지 않아도 되게 한다
         paper = fit(paper, past)
     out = send(conf, {"action": "sync", "accounts": accounts, "paper": paper})

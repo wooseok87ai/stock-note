@@ -24,11 +24,19 @@
     e.code = out.error;
     throw e;
   }
-  function accept(d) { data = d; botAt = Date.now(); d.botAt = botAt; if (!sample) store(DATA, d); }
+  let moved = false;     // 시트에 적힌 펀드 기준가가 옛 것인지
+  function accept(d) {
+    // 구글에 시세가 없는 펀드는 iMac이 보낸 기준가(이름: [가격, 날짜])를 직접 입력가 자리에 쓴다
+    moved = false;
+    for (const h of d.holdings || []) { const p = !h.code && d.paper?.nav?.[h.name]; if (p?.[0] > 0 && h.manual !== p[0]) { h.manual = p[0]; moved = true; } }
+    data = d; botAt = Date.now(); d.botAt = botAt; if (!sample) store(DATA, d); }
   async function refresh() {
     if (!conf || sample || busy) return;
     busy = true; $('#refresh').classList.add('busy');
-    try { accept(await api({ action: 'get' })); notice(''); }
+    try {
+      accept(await api({ action: 'get' })); notice('');
+      if (moved) await save({ holdings: data.holdings }).catch(() => {});     // 시트가 날마다 적는 순자산도 새 기준가로 맞춘다
+    }
     catch (e) { notice(e.message + (data ? ' 마지막으로 받은 내용을 보여 드립니다.' : ''), e.code === 'unauthorized'); }
     busy = false; $('#refresh').classList.remove('busy');
     render();
@@ -825,7 +833,7 @@
     const fits = [...new Set(r.trades.map((t) => t.account))].filter((n) => !data.accounts.find((a) => a.name === n)?.autoAt).map((n) => {
       const list = r.trades.filter((t) => t.account === n), full = L.closing(list, r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
       const paid = full ? full.paid : list.reduce((v, t) => v + (t.type === '입금' ? L.gross(t) : t.type === '출금' ? -L.gross(t) : 0), 0), last = list.map((t) => t.date).sort().at(-1), had = habit(a).paid;
-      const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => h.code === x.code)?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => x.code === h.code)).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
+      const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => L.same(h, x))?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
       return { n, full, paid, last, had, now, risky: now.length > 0 && mine.some((h) => h.qty > 0) };
     }).filter((x) => x.full || x.paid > 0);
     Object.assign(pending, { fresh, rest, fits });
@@ -905,8 +913,8 @@
       if (fit.size || principal.size) tables.accounts = data.accounts.map((a) => ({ ...a, ...(fit.has(a.name) ? { cash: of.get(a.name).full.cash } : {}), ...(principal.has(a.name) ? { kind: habitText({ ...habit(a), paid: of.get(a.name).paid, paidAt: of.get(a.name).last }) } : {}) }));
       if (fit.size) tables.holdings = [...data.holdings.filter((h) => !fit.has(h.account)), ...[...fit].flatMap((n) => {
         const { full } = of.get(n), mine = data.holdings.filter((h) => h.account === n);
-        return [...mine.filter((h) => h.target > 0 && !full.positions.some((x) => x.code === h.code)).map((h) => ({ ...h, qty: 0, avg: 0 })),
-          ...full.positions.map((x) => { const old = mine.find((h) => h.code === x.code), quote = data.holdings.find((h) => h.code === x.code); return { target: null, manual: null, price: quote?.price ?? null, change: quote?.change ?? null, ...old, account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
+        return [...mine.filter((h) => h.target > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => ({ ...h, qty: 0, avg: 0 })),
+          ...full.positions.map((x) => { const old = mine.find((h) => L.same(h, x)), quote = x.code && data.holdings.find((h) => h.code === x.code); return { target: null, manual: x.code ? null : data.paper?.nav?.[x.name]?.[0] || x.last, price: quote?.price ?? null, change: quote?.change ?? null, ...old, account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
       })];
       await save(tables); pending = null;
     }),

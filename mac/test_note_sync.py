@@ -318,3 +318,13 @@ def test_delisted_stock_counts_as_zero_only_when_broker_says_so():
     held = [{"name": "ABC HOLDINGS CORP", "qty": 10, "avg": 5, "manual": 0}, {"name": "ABC Holdings Corp", "qty": 1, "avg": 5, "manual": 7}, {"name": "XYZ", "qty": 1, "avg": 5, "manual": 0}]
     assert n.delisted(held, ["Abc Holdings"]) == 1 and n.delisted(held, []) == 0
     assert held[0]["manual"] > 0 and round(held[0]["manual"] * 10) == 0 and held[1]["manual"] == 7 and held[2]["manual"] == 0
+
+
+def test_fund_prices(monkeypatch):
+    def get(url, params=None, **_):
+        if params["fundCode"] == "끊김":
+            raise n.requests.ConnectionError()
+        got = {"basePrice": "1234.5", "tradeDate": "2026-12-01"} if params["fundCode"] == "K1" else None
+        return SimpleNamespace(json=lambda: {"result": got})
+    monkeypatch.setattr(n.requests, "get", get)
+    assert n.fund_prices({"가 펀드": "K1", "나 펀드": "없음", "다 펀드": "끊김"}) == {"가 펀드": [1234.5, "2026-12-01"]}
