@@ -96,7 +96,7 @@
   function buyBox(a, b, band) {
     const r = b.r, o = r.orders, off = r.rows.some((i) => Math.abs(i.weightAfter - i.target) > band + 1e-9);
     return `<div class="orders"><h2>${r.errors.length ? '계산하려면 확인이 필요합니다' : o.length ? `${won(b.amount)}으로 목표에 맞춰 살 수량` : '이 돈으로 살 수 있는 것이 없습니다'}</h2>
-      ${r.errors.length ? `<p class="small">${esc(r.errors.join(' '))}</p>` : `${o.length ? `<ol>${o.map((i) => `<li><span class="tag b">매수</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}주</b><small class="num">1주 ${won(i.price)}, 약 ${won(i.amount)}</small></li>`).join('')}</ol>` : ''}
+      ${r.errors.length ? `<p class="small">${esc(r.errors.join(' '))}</p>` : `${o.length ? `<ol>${o.map((i) => `<li><span class="tag b">매수</span><span>${esc(i.name)}</span><b class="num">${cnt(i.qty)}${unitOf(i)}</b><small class="num">1${unitOf(i)} ${won(i.price)}, 약 ${won(i.amount)}</small></li>`).join('')}</ol>` : ''}
       <p class="small">${esc(b.at)} 시세로 계산했습니다. ${b.cash > 0 ? `계좌에 있던 현금 ${won(b.cash)}도 함께 씁니다. ` : ''}사고 나면 현금 약 ${won(r.cashAfter)}이 남습니다.${r.capped ? ' 위험자산이 계좌의 70%를 넘지 않게 줄였습니다.' : ''}${off ? ' 사고 나서도 허용 폭을 벗어난 종목이 있습니다. 산 것을 적고 나면 파는 주문까지 계산해 드립니다.' : ''}</p>`}
       <div class="row">${a.autoAt || !o.length ? '' : `<button data-do="editMoves" data-name="${esc(a.name)}" data-fill="buy">매매 일지 입력</button>`}<button data-do="closeCalc" data-name="${esc(a.name)}">닫기</button></div></div>`;
   }
@@ -270,6 +270,8 @@
   const bucks = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // iMac은 해외 종목을 코드 없이 보낸다. 이름만 있는 국내 종목은 다른 기록의 코드로 알아본다
   const listed = () => { const s = new Set(); for (const x of [...data.trades, ...data.holdings]) if (x.code && x.name) s.add(x.name); return (t) => (t.code || s.has(t.name) ? '국내' : '해외'); };
+  // 펀드(이름 끝이 C-Re 같은 종류)는 기준가가 1,000좌 값이라 천 좌로 센다
+  const unitOf = (x) => (isGold(x) ? 'g' : !x.code && / C(-\S+|pe)$/.test(x.name) ? '천좌' : '주');
   const isGold = (h) => /금 ?99|금현물/.test(h.name) || (!h.code && /금현물/.test(h.account));
   function kindOf(h) {
     if (coin(h)) return '외화 현금';
@@ -485,7 +487,7 @@
     const rate = (h) => (h.gain === null || h.gain === undefined ? -Infinity : h.gain / h.cost), move = (h) => (h.today === null ? -Infinity : h.change), sorted = own.sort({ value: (a, b) => (b.value || 0) - (a.value || 0), rate: (a, b) => rate(b) - rate(a), change: (a, b) => move(b) - move(a) }[view.sort]);
     const name = (h) => { const m = /^(.*) \((신용|담보대출)\)$/.exec(h.name); return m ? `${esc(m[1])} <span class="tag c">${m[2]}</span>` : esc(h.name || h.code); };
     const html = `<section><div class="bar"><h2>가진 종목</h2>${seg('sort', [['value', '금액순'], ['rate', '수익률순'], ['change', '오늘 등락순']], view.sort)}</div>
-      ${own.length && pc.matches ? table(['종목', ...(view.account ? [] : ['계좌']), '#수량', '#평균 단가', '#지금 가격', '#오늘', '#평가금액', '#손익', '#수익률', '#비중'], sorted.map((h) => [[`<b>${name(h)}</b>`, ...(view.account ? [] : [esc(h.account)]), cnt(h.qty) + (isGold(h) ? 'g' : '주'), won(h.avg || 0), h.use ? won(h.use) : '시세 없음', h.today === null || !h.use ? '' : [pct(h.change / 100), tone(h.change)], h.value === null ? '' : `<b>${won(h.value)}</b>`, h.gain === null ? '' : [sign(h.gain), tone(h.gain)], h.gain === null ? '' : [pct(h.gain / h.cost), tone(h.gain)], h.value === null || !(value > 0) ? '' : (h.value / value * 100).toFixed(1) + '%']])) : own.length ? `<ul class="rows">${sorted.map((h) => `<li><b>${name(h)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${isGold(h) ? 'g' : '주'}, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}${h.today === null ? '' : ` <span class="${tone(h.change)}">오늘 ${pct(h.change / 100)}</span>`}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)}<br>${pct(h.gain / h.cost)}`}</small></li>`).join('')}</ul>` : '<p class="soft">가진 종목이 없습니다.</p>'}</section>
+      ${own.length && pc.matches ? table(['종목', ...(view.account ? [] : ['계좌']), '#수량', '#평균 단가', '#지금 가격', '#오늘', '#평가금액', '#손익', '#수익률', '#비중'], sorted.map((h) => [[`<b>${name(h)}</b>`, ...(view.account ? [] : [esc(h.account)]), cnt(h.qty) + unitOf(h), won(h.avg || 0), h.use ? won(h.use) : '시세 없음', h.today === null || !h.use ? '' : [pct(h.change / 100), tone(h.change)], h.value === null ? '' : `<b>${won(h.value)}</b>`, h.gain === null ? '' : [sign(h.gain), tone(h.gain)], h.gain === null ? '' : [pct(h.gain / h.cost), tone(h.gain)], h.value === null || !(value > 0) ? '' : (h.value / value * 100).toFixed(1) + '%']])) : own.length ? `<ul class="rows">${sorted.map((h) => `<li><b>${name(h)}</b><b class="num">${h.value === null ? '시세 없음' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${unitOf(h)}, 평균 ${won(h.avg || 0)}${h.use ? `<br>지금 ${won(h.use)}${h.today === null ? '' : ` <span class="${tone(h.change)}">오늘 ${pct(h.change / 100)}</span>`}` : ''}</small><small class="num ${h.gain === null ? '' : tone(h.gain)}">${h.gain === null ? '' : `${sign(h.gain)}<br>${pct(h.gain / h.cost)}`}</small></li>`).join('')}</ul>` : '<p class="soft">가진 종목이 없습니다.</p>'}</section>
       ${coins.length && money ? `<section><h2>외화 현금</h2><ul class="rows">${coins.map((h) => `<li><b>${esc(h.name)}</b><b class="num">${h.value === null ? '' : won(h.value)}</b><small class="num">${view.account ? '' : `${esc(h.account)}, `}${cnt(h.qty)}${coin(h)}, 1${coin(h)}에 ${(+h.use || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원</small></li>`).join('')}</ul></section>` : ''}`;
     return { html, own, value, gain, cost, lent, debt };
   }
@@ -545,7 +547,7 @@
   const rowGo = (t) => `data-do="editTrade" data-id="${esc(t.id)}"`, rowName = (t) => `<button class="text" ${rowGo(t)}>${esc(nameOf(t) || '-')}</button>`;
   const tradeTable = (l) => table(['날짜', '구분', '종목', '계좌', '#수량', '#단가', '#금액', '#손익', '#수익률', '메모'], l.map((t) => {
     const flow = t.type === '입금' || t.type === '출금', amount = t.type === '배당' ? dividendOf(t) : L.gross(t), kind = flow ? { moved: '계좌 사이 이동', offer: '공모주 청약' }[L.flowKind(t)] || '' : '', c = t.pnl ? tone(t.pnl) : '';
-    return [[dot(t.date), `<span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span>`, rowName(t) + lentTag(t), esc(t.account), t.qty ? cnt(t.qty) + '주' : '', t.qty ? won(t.price) : '', `<b>${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>`, t.pnl === undefined || flow ? '' : t.pnl === null ? ['모름', 'soft'] : [sign(t.pnl), c], Number.isFinite(t.rate) && !flow ? [pct(t.rate), c] : '', [esc([kind, t.memo].filter(Boolean).join(', ')), 'note']], rowGo(t)];
+    return [[dot(t.date), `<span class="tag ${t.type === '매수' ? 'b' : t.type === '매도' ? 's' : 'o'}">${esc(t.type)}</span>`, rowName(t) + lentTag(t), esc(t.account), t.qty ? cnt(t.qty) + unitOf(t) : '', t.qty ? won(t.price) : '', `<b>${flow ? (t.type === '입금' ? '+' : '-') + won(Math.abs(amount)) : won(amount)}</b>`, t.pnl === undefined || flow ? '' : t.pnl === null ? ['모름', 'soft'] : [sign(t.pnl), c], Number.isFinite(t.rate) && !flow ? [pct(t.rate), c] : '', [esc([kind, t.memo].filter(Boolean).join(', ')), 'note']], rowGo(t)];
   }));
   function journal() {
     if (!ledger().length) return nothing();
@@ -708,8 +710,8 @@
     const rows = orders.map((o) => ({ o, i: data.holdings.findIndex((h) => h.account === name && !(h.qty < 0) && (o.code ? h.code === o.code : h.name === o.name)) })).filter((x) => x.i >= 0);
     open(`<form data-form="moves" data-name="${esc(name)}" data-cash="${+a.cash || 0}"><h2>${esc(name)} 매매 일지 입력</h2><p class="small">체결된 수량과 금액으로 고친 뒤 입력을 눌러 주세요. 사지 않은 종목은 수량을 0으로 적습니다.</p>
       <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric" value="${m?.amount ? cnt(m.amount) : ''}"></label></div>
-      <ul class="fills">${rows.map(({ o, i }) => `<li data-move="${i}" data-price="${o.amount / o.qty}"><input type="hidden" name="side" value="${o.side || '매수'}"><p><span class="tag ${o.side === '매도' ? 's' : 'b'}">${o.side || '매수'}</span> <b>${esc(o.name)}</b> <small class="num" data-each></small></p>
-        <label>수량(주)<input name="qty" inputmode="decimal" value="${cnt(o.qty)}"></label><label>금액(원)<input name="amount" inputmode="numeric" value="${cnt(Math.round(o.amount))}"></label></li>`).join('')}</ul>
+      <ul class="fills">${rows.map(({ o, i }) => `<li data-move="${i}" data-price="${o.amount / o.qty}" data-unit="${unitOf(o)}"><input type="hidden" name="side" value="${o.side || '매수'}"><p><span class="tag ${o.side === '매도' ? 's' : 'b'}">${o.side || '매수'}</span> <b>${esc(o.name)}</b> <small class="num" data-each></small></p>
+        <label>수량(${unitOf(o)})<input name="qty" inputmode="decimal" value="${cnt(o.qty)}"></label><label>금액(원)<input name="amount" inputmode="numeric" value="${cnt(Math.round(o.amount))}"></label></li>`).join('')}</ul>
       <label>매매 뒤 현금(원). 비워 두면 계산한 값이 들어갑니다<input name="cash" inputmode="numeric"></label>${foot('입력')}</form>`);
     fillSums($('form', dialog));
   }
@@ -721,7 +723,7 @@
     let cash = +form.dataset.cash + num(form.elements.deposit);
     for (const li of $$('[data-move]', form)) {
       const q = num($('[name=qty]', li)), sum = num($('[name=amount]', li));
-      $('[data-each]', li).textContent = q && sum ? `1주 ${won(sum / q)}` : '적지 않음';
+      $('[data-each]', li).textContent = q && sum ? `1${li.dataset.unit} ${won(sum / q)}` : '적지 않음';
       if (q) cash += $('[name=side]', li).value === '매도' ? sum : -sum;
     }
     form.elements.cash.placeholder = cnt(Math.round(cash));
@@ -731,7 +733,7 @@
     const held = data.holdings.map((h, i) => ({ ...L.valueOf(h), i })).filter((h) => h.account === name && !(h.qty < 0));
     open(`<form data-form="moves" data-name="${esc(name)}"><h2>${esc(name)} 입금과 매매</h2><p class="small">적은 만큼 수량, 평균 단가, 현금이 바뀌고 매매 일지에도 남습니다.</p>
       <div class="grid"><label>날짜<input name="date" type="date" value="${today()}" required></label><label>입금액(원)<input name="deposit" inputmode="numeric" ></label></div>
-      ${held.map((h) => `<div class="edit" data-move="${h.i}"><b>${esc(h.name || h.code)}</b> <small>지금 ${cnt(h.qty)}주</small><div class="grid"><label class="full">구분<select name="side"><option>매수</option><option>매도</option></select></label>
+      ${held.map((h) => `<div class="edit" data-move="${h.i}"><b>${esc(h.name || h.code)}</b> <small>지금 ${cnt(h.qty)}${unitOf(h)}</small><div class="grid"><label class="full">구분<select name="side"><option>매수</option><option>매도</option></select></label>
         <label>수량<input name="qty" inputmode="decimal"></label><label>단가(원)<input name="price" inputmode="decimal" value="${val(h.use)}"></label></div></div>`).join('')}
       <p class="small">새 종목은 계좌의 고치기에서 먼저 더해 주세요.</p>
       <label>매매 뒤 현금(원). 비워 두면 계산합니다<input name="cash" inputmode="numeric"></label>${foot('저장')}</form>`);
@@ -834,7 +836,7 @@
       const list = r.trades.filter((t) => t.account === n), full = L.closing(list, r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
       const paid = full ? full.paid : list.reduce((v, t) => v + (t.type === '입금' ? L.gross(t) : t.type === '출금' ? -L.gross(t) : 0), 0), last = list.map((t) => t.date).sort().at(-1), had = habit(a).paid;
       const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => L.same(h, x))?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
-      return { n, full, paid, last, had, now, risky: now.length > 0 && mine.some((h) => h.qty > 0) };
+      return { n, full, paid, last, had, now, shares: r.targets[n] || {}, risky: now.length > 0 && mine.some((h) => h.qty > 0) };
     }).filter((x) => x.full || x.paid > 0);
     Object.assign(pending, { fresh, rest, fits });
     const tick = (name, n, on, text) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(n)}" ${on ? 'checked' : ''}>${text}</label>`;
@@ -912,9 +914,9 @@
       const f = new FormData(form), fit = new Set(f.getAll('fit')), principal = new Set(f.getAll('principal')), of = new Map(pending.fits.map((x) => [x.n, x])), tables = { trades: [...pending.rest, ...pending.fresh.map((t) => ({ source: '파일', ...t, id: crypto.randomUUID() }))] };
       if (fit.size || principal.size) tables.accounts = data.accounts.map((a) => ({ ...a, ...(fit.has(a.name) ? { cash: of.get(a.name).full.cash } : {}), ...(principal.has(a.name) ? { kind: habitText({ ...habit(a), paid: of.get(a.name).paid, paidAt: of.get(a.name).last }) } : {}) }));
       if (fit.size) tables.holdings = [...data.holdings.filter((h) => !fit.has(h.account)), ...[...fit].flatMap((n) => {
-        const { full } = of.get(n), mine = data.holdings.filter((h) => h.account === n);
+        const { full, shares } = of.get(n), mine = data.holdings.filter((h) => h.account === n);
         return [...mine.filter((h) => h.target > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => ({ ...h, qty: 0, avg: 0 })),
-          ...full.positions.map((x) => { const old = mine.find((h) => L.same(h, x)), quote = x.code && data.holdings.find((h) => h.code === x.code); return { target: null, manual: x.code ? null : data.paper?.nav?.[x.name]?.[0] || x.last, price: quote?.price ?? null, change: quote?.change ?? null, ...old, account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
+          ...full.positions.map((x) => { const old = mine.find((h) => L.same(h, x)), quote = x.code && data.holdings.find((h) => h.code === x.code); return { target: null, manual: x.code ? null : data.paper?.nav?.[x.name]?.[0] || x.last, price: quote?.price ?? null, change: quote?.change ?? null, ...old, ...(mine.some((h) => h.target > 0) ? {} : { target: shares[x.code || x.name] ?? null }), account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
       })];
       await save(tables); pending = null;
     }),

@@ -85,8 +85,9 @@ test('나무Max 거래내역은 끝까지 맞으면 수량, 현금, 원금까지
 });
 
 test('코드가 없는 펀드는 이름으로 묶고 마지막 기준가를 돌려준다', () => {
-  const L = require('../lib/ledger.js'), t = I.fromText(['매매일자\t거래구분\t종목명\t수량\t단가\t거래금액\t거래후예수금', '2026-01-02\t입금\t\t\t\t30000\t30000', '2026-01-05\t매수\t가 펀드\t10\t1000\t10000\t20000',
-    '2026-01-05\t매수\t나 펀드\t10\t1500\t15000\t5000', '2026-02-05\t매수\t가 펀드\t0.5\t\t\t5000'].join('\n')), r = I.parse(t, I.detect(t), '연금');
+  const L = require('../lib/ledger.js'), t = I.fromText(['매매일자\t거래구분\t종목명\t수량\t단가\t거래금액\t거래후예수금\t목표비중(%)', '2026-01-02\t입금\t\t\t\t30000\t30000', '2026-01-05\t매수\t가 펀드\t10\t1000\t10000\t20000',
+    '2026-01-05\t매수\t나 펀드\t10\t1500\t15000\t5000\t60', '2026-02-05\t매수\t가 펀드\t0.5\t\t\t5000'].join('\n')), r = I.parse(t, I.detect(t), '연금');
   assert.deepEqual(L.closing(r.trades, r.balances.연금).positions.map((p) => [p.name, p.qty, p.avg, p.last]), [['가 펀드', 10.5, 952.38, 1000], ['나 펀드', 10, 1500, 1500]]);
+  assert.deepEqual(r.targets, { 연금: { '나 펀드': 60 } });
   assert.ok(L.same({ code: '', name: '가' }, { code: '', name: '가' }) && !L.same({ code: '', name: '가' }, { code: '', name: '나' }) && !L.same({ code: '005930', name: '가' }, { code: '', name: '가' }));
 });
