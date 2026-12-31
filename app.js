@@ -102,6 +102,15 @@
   }
   const targets = (name) => data.holdings.some((h) => h.account === name && h.target > 0);
 
+  /* ---------- 종목 로고 ---------- */
+  // 로고는 이 사이트에 함께 올려 둔 파일이라, 화면을 열어도 가진 종목이 바깥에 전해지지 않는다. 없으면 이름의 첫 글자를 보인다
+  let logos = null;
+  const letter = (name) => esc([...name.replace(/^[^\p{L}\p{N}]+/u, '')][0] || '?');
+  function logo(code, name, us) {
+    const file = logos && Logos.find(logos, code, name);
+    return `<span class="logo" aria-hidden="true" data-letter="${letter(name)}">${file ? `<img src="logos/${encodeURIComponent(file)}" alt="" width="36" height="36" loading="lazy">` : logos ? letter(name) : ''}${us ? '<i></i>' : ''}</span>`;
+  }
+
   /* ---------- 화면 ---------- */
   const pages = { dash: ['대시보드', () => dash()], dividends: ['배당금', () => dividends()], monthly: ['월간 손익', () => monthly()], accounts: ['계좌', () => accounts()], stocks: ['종목', () => stocks()], assets: ['자산 기록', () => assets()], journal: ['매매 일지', () => journal()], pension: ['연금 매수', () => pension()], auto: ['자동매매', () => auto()], setting: ['설정', () => setting()] };
   const MAIN = ['dash', 'dividends', 'monthly', 'stocks'], page = () => (pages[location.hash.slice(1)] ? location.hash.slice(1) : 'dash');
@@ -434,7 +443,7 @@
       const names = group(mine, key, dividendOf), fold = us ? 'us' : 'kr', open = view.divs[fold], rest = names.length - 5;
       const list = (open ? names : names.slice(0, 5)).map(([name, v]) => {
         const got = mine.filter((t) => key(t) === name), m = both(v, add(got, dollarsOf));
-        return `<li><div class="item"><b>${esc(name)}</b><b class="num">${m[0]}</b><small class="num">${got[0].code ? `${esc(got[0].code)}, ` : ''}최근 ${dot(got[0].date)}, ${got.length}번</small><small class="num">${m[1]}</small></div></li>`;
+        return `<li>${logo(got[0].code, name, us)}<div class="item"><b>${esc(name)}</b><b class="num">${m[0]}</b><small class="num">${got[0].code ? `${esc(got[0].code)}, ` : ''}최근 ${dot(got[0].date)}, ${got.length}번</small><small class="num">${m[1]}</small></div></li>`;
       }).join('');
       return `<section><div class="head"><h2>${us ? '달러' : '원화'} 배당금</h2><button data-do="editTrade" data-id="" data-kind="${us ? '달러 배당' : '배당'}">적기</button></div><p class="sum num">${top[0]}</p><p class="soft num">${us ? top[1] || (sum ? '받은 달러 금액은 아직 없습니다' : '') : ''}</p>
         ${list ? `<ul class="list divs">${list}</ul>${rest > 0 ? `<button class="text fold" data-do="foldDivs" data-k="${fold}" aria-expanded="${!!open}">${open ? '접기' : `${rest}종목 더 보기`}</button>` : ''}` : '<p class="soft">이 기간에 받은 배당금이 없습니다.</p>'}${blank && paid ? `<p class="small">${blank}건은 달러 금액이 없어 원화 합계에만 더했습니다.</p>` : ''}</section>`;
@@ -914,6 +923,8 @@
     if (t.dataset.pair !== undefined) { pending.pairs.set(t.dataset.pair, t.value); importPreview(); }
     if (t.dataset.map) { if (t.value === '') delete pending.found.map[t.dataset.map]; else pending.found.map[t.dataset.map] = [+t.value]; importPreview(); $('details', dialog).open = true; }
   });
+  document.addEventListener('error', (e) => { const box = e.target.closest?.('.logo'); if (box) e.target.replaceWith(box.dataset.letter); }, true);
+  fetch('lib/logos.txt').then((r) => (r.ok ? r.text() : '')).catch(() => '').then((s) => { logos = Logos.parse(s); if (data && page() === 'dividends' && !dialog.open) render(); });
   $('#refresh').onclick = refresh; dialog.addEventListener('click', (e) => { if (e.target.closest('a')) dialog.close(); });
   addEventListener('hashchange', () => { view.month = ''; view.limit = 60; render(); scrollTo(0, 0); });
   let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (data) drawCharts(); } });
