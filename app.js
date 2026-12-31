@@ -43,7 +43,7 @@
 
   /* ---------- 공통 계산 ---------- */
   function account(a) {
-    const held = data.holdings.filter((h) => h.account === a.name).map(L.valueOf);
+    const held = data.holdings.filter((h) => h.account === a.name).map(valued);
     const live = held.filter((h) => h.qty > 0), known = live.filter((h) => h.value !== null), cash = +a.cash || 0;
     const sum = (k, l = known) => l.reduce((s, h) => s + (h[k] || 0), 0);
     const debt = -sum('value', held.filter((h) => h.qty < 0));      // iMac이 빌린 돈을 수량 -1인 줄로 보낸다
@@ -216,6 +216,14 @@
   function counted() {
     if (keptFrom?.[0] !== data.trades || keptFrom?.[1] !== data.paper) { const is = (t) => Assets.early(t, startOf(t.account)); kept = data.paper?.start ? data.trades.filter((t) => !is(t)) : data.trades; old = data.paper?.start ? ledgerRows(data.trades.filter(is)) : []; keptFrom = [data.trades, data.paper]; }
     return kept;
+  }
+  // 증권사의 평균 단가에는 빼 둔 옛 거래가 섞여 있어, 새로 시작한 계좌는 시작한 뒤의 거래로 다시 구한다(수수료 포함). 수량이 맞을 때만 쓴다
+  let ownOf = null, own = [];
+  function valued(h) {
+    if (!startOf(h.account) || !(h.qty > 0)) return L.valueOf(h);
+    if (ownOf !== counted()) { own = L.build(kept).positions; ownOf = kept; }
+    const same = own.filter((p) => p.account === h.account && Math.abs(p.qty - h.qty) < 1e-6), p = same.find((x) => (h.code && x.code === h.code) || x.name === h.name) || (same.length === 1 ? same[0] : null);
+    return L.valueOf(p && !p.unsure ? { ...h, avg: p.cost / p.qty } : h);
   }
   const ledgerRows = (trades) => L.build(trades, data.holdings).rows.map((t) => ({ ...t, date: TradeDay.traded(t) })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).reverse();
   // 거래와 보유가 그대로면 앞서 계산한 손익을 다시 쓴다
@@ -542,7 +550,7 @@
     const line = (t) => ({ 날짜: t.date, 계좌: t.account, 구분: t.type, 종목코드: t.code, 종목: t.name, 수량: t.qty || '', 단가: t.type === '배당' ? '' : t.price || '', 금액: L.gross(t), 수수료: +t.fee || 0, 세금: +t.tax || 0, 손익: Number.isFinite(t.pnl) ? Math.round(t.pnl) : '', 메모: t.memo });
     return { '배당금(국내 상장)': pick('국내'), '배당금(해외 상장)': pick('해외'), 월간손익: [...months].map(([k, l]) => { const p = profit(l); return { 달: k, '판 손익': Math.round(p.pnl), 배당금: Math.round(p.dividend), 이자: Math.round(p.interest), 합계: Math.round(p.total) }; }),
       자산기록: worth.reverse().map((x) => ({ 달: x.month, 기준일: x.date, 순자산: x.value, '넣은 돈': x.put ?? '', '투자 손익': x.gain ?? '' })),
-      보유종목: data.holdings.filter((h) => h.qty).map(L.valueOf).map((h) => ({ 계좌: h.account, 종목코드: h.code, 종목: h.name, 수량: h.qty, '평균 단가': h.avg, 현재가: h.use ?? '', 평가금액: h.value === null ? '' : Math.round(h.value), 손익: h.gain === null ? '' : Math.round(h.gain), '목표 비중(%)': h.target ?? '' })),
+      보유종목: data.holdings.filter((h) => h.qty).map(valued).map((h) => ({ 계좌: h.account, 종목코드: h.code, 종목: h.name, 수량: h.qty, '평균 단가': +(+h.avg).toFixed(2), 현재가: h.use ?? '', 평가금액: h.value === null ? '' : Math.round(h.value), 손익: h.gain === null ? '' : Math.round(h.gain), '목표 비중(%)': h.target ?? '' })),
       거래기록: all.map(line), ...(counted() && old.length ? { '거래기록(계산에서 뺀 것)': old.map(line) } : {}) };
   }
   function setting() {
