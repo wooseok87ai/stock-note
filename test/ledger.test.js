@@ -77,3 +77,21 @@ test('매달 돈을 보통 며칠에 넣는지 본다', () => {
   assert.equal(L.payDay(d('2026-12-24'), '2026-12'), 1);
   assert.equal(L.payDay([], '2026-12'), 1);
 });
+test('직접 적은 거래를 수량, 평균 단가, 현금에 반영하고 되돌린다', () => {
+  const A = [{ name: '단기', cash: 1000 }, { name: '자동', cash: 5, autoAt: '2026-12-31' }], H = [{ account: '단기', code: '005930', name: '삼성전자', qty: 10, avg: 100, target: 50 }];
+  const go = (gone, come, a = A, h = H) => L.settle(a, h, gone, come), see = (r) => [r.accounts[0].cash, ...r.holdings.map((h) => [h.qty, h.avg]).flat()];
+  const pay = { date: '2027-01-04', account: '단기', type: '입금', amount: 500 }, buy = T('2027-01-04', '매수', 5, 130, { fee: 1 }), sell = T('2027-01-04', '매도', 4, 120, { tax: 2 });
+  assert.deepEqual(see(go([], [pay])), [1500, 10, 100]);
+  const b = go([], [buy]); assert.deepEqual(see(b), [349, 15, 110]);
+  assert.deepEqual(see(go([buy], [], b.accounts, b.holdings)), [1000, 10, 100]);                          // 지우면 처음으로
+  assert.deepEqual(see(go([buy], [{ ...buy, qty: 2, amount: 260 }], b.accounts, b.holdings)), [739, 12, 105]);
+  const s = go([], [sell]); assert.deepEqual(see(s), [1478, 6, 100]);
+  assert.deepEqual(see(go([sell], [], s.accounts, s.holdings)), [1000, 10, 100]);
+  const all = go([], [{ ...sell, qty: 10 }]); assert.deepEqual(see(go([{ ...sell, qty: 10 }], [{ ...sell, qty: 9 }], all.accounts, all.holdings)).slice(1), [1, 100]);
+  assert.throws(() => go([], [{ ...sell, qty: 11 }]), /수량이 1만큼/);
+  assert.throws(() => go([], [T('2027-01-04', '매수', 10, 101)]), /현금이 10원/);
+  const n = go([], [T('2027-01-04', '매수', 1, 50, { code: '102110', name: 'TIGER 200' })]); assert.deepEqual([n.holdings.length, n.holdings[1].qty, n.holdings[1].avg], [2, 1, 50]);
+  assert.equal(go([T('2027-01-04', '매수', 1, 50, { code: '102110', name: 'TIGER 200' })], [], n.accounts, n.holdings).holdings.length, 2);   // 원래 있던 줄은 남긴다
+  assert.deepEqual(go([], [{ ...pay, account: '자동' }]), { accounts: A, holdings: H });                    // iMac이 읽는 계좌는 그대로
+  assert.equal(H[0].qty, 10);
+});
