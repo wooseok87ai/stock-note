@@ -18,7 +18,7 @@ window.SAMPLE = (() => {
   // 기록 전 2년은 추정한 값
   const past = { 단기: [] }; let c = history[0].value; const old = Date.parse(history[0].date);
   for (let i = 1; i < 105; i++) { past.단기.unshift([new Date(old - i * 7 * 864e5).toISOString().slice(2, 10).replace(/-/g, ''), Math.round(c)]); c /= 1 + (rand() - 0.44) * 0.05; }
-  return { ok: true, history, at: '예시 자료', revs: {}, market,
+  return { ok: true, savings: { at: '', people: [], items: [['예시 정기예금', '예금', '공동', .032, 8000000, 0], ['예시 적금', '적금', '아내', .045, 3600000, 6000000], ['예시 자유적금', '적금', '나', .038, 2100000, 5000000]].map(([name, kind, owner, rate, balance, target]) => ({ name, kind, owner, rate, balance, target })) }, history, at: '예시 자료', revs: {}, market,
     accounts: [{ name: '단기', kind: '일반', cash: 412000, band: 5, autoFrom: '2026-10-01', autoAt: '', autoNote: '' }, { name: '연금저축', kind: '연금저축, 매달 500000원', cash: 180000, band: 5, autoFrom: '', autoAt: '', autoNote: '' }],
     holdings: [h('단기', '005930', '삼성전자', 6, 168000, null, 183700, 1.6), h('단기', '247540', '에코프로비엠', 4, 101500, null, 94300, -1.3),
       h('연금저축', '102110', 'TIGER 200', 51, 70100, 25, 81340, 0.9), h('연금저축', '426020', 'TIME 미국S&P500액티브', 96, 27400, 25, 28490, 0.4), h('연금저축', '379810', 'KODEX 미국나스닥100', 118, 24100, 25, 24645, 1.5), h('연금저축', '488770', 'KODEX 머니마켓액티브', 18, 102300, 25, 102845, 0)],

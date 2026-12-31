@@ -1,5 +1,5 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#141b17);--ground:light-dark(#f3f5f1,#0a0f0c);--ink:light-dark(#101a14,#eef4ea);--soft:light-dark(#5a665e,#9daca2);--line:light-dark(#e7ebe3,#2a352e);--field:light-dark(#eff2ec,#1f2822);--deep:light-dark(#10251c,#1d3a2c);--panel:light-dark(#10251c,#35543f);--on:#fff;--onsoft:#c1d3c7;--teal:light-dark(#1c4a34,#c8f542);
---up:light-dark(#d63a2f,#ff8a7d);--down:light-dark(#2563c4,#86b6ff);--warn:light-dark(#fdf3d8,#37301a);--s1:light-dark(#5f9612,#b2dd3c);--s2:light-dark(#f47230,#e0682b);--s3:light-dark(#3f7ee8,#4f86e6);--s4:light-dark(#e3a008,#b98508);--s5:light-dark(#8d5fd3,#9a70dc);--s6:light-dark(#98a5a3,#6f7d7b);--good:light-dark(#00a884,#1fc49c);--r:20px}
+--up:light-dark(#d63a2f,#ff8a7d);--down:light-dark(#2563c4,#86b6ff);--warn:light-dark(#fdf3d8,#37301a);--s1:light-dark(#5f9612,#b2dd3c);--s2:light-dark(#f47230,#e0682b);--s3:light-dark(#3f7ee8,#4f86e6);--s4:light-dark(#e3a008,#b98508);--s5:light-dark(#8d5fd3,#9a70dc);--s6:light-dark(#98a5a3,#6f7d7b);--s7:light-dark(#c93b76,#d1568a);--good:light-dark(#00a884,#1fc49c);--r:20px}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
 svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -209,3 +209,5 @@ form.span button{min-height:44px}
 main button.fold{display:flex;width:100%;min-height:44px;margin-top:4px}button.fold::after{content:"";width:7px;height:7px;margin:-4px 0 0 9px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}button.fold[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}
 .divs li{display:flex;align-items:center;gap:12px}.logo{position:relative;flex:none;width:36px;height:36px;border-radius:10px;background:var(--field);color:var(--soft);display:grid;place-items:center;font-size:15px;font-weight:700}.logo img{width:36px;height:36px;border-radius:10px;object-fit:cover;display:block;box-shadow:inset 0 0 0 1px #0000000f}
 .logo i{position:absolute;right:-4px;bottom:-3px;width:16px;height:12px;border-radius:3px;border:1.5px solid var(--bg);background:linear-gradient(#2b4a8b,#2b4a8b) 0 0/45% 55% no-repeat,repeating-linear-gradient(#c8313e 0 1.3px,#fff 1.3px 2.6px)}
+header{flex-wrap:wrap}#whose{order:3;width:100%}#whose .seg{display:flex}#whose .seg button{flex:1}
+@media(min-width:960px){#whose{order:0;width:auto;margin-right:8px}#whose .seg button{flex:none}}
