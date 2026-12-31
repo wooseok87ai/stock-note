@@ -60,9 +60,9 @@
   }
   async function loadHome() {
     if (!home || sample) return;
-    const was = JSON.stringify([saved?.items, saved?.paid, homeBad]);
+    const was = JSON.stringify([saved?.items, saved?.paid, saved?.last, homeBad]);
     try { const got = await readHome(home); if (!home || sample) return; saved = got; store(SAVED, saved); homeBad = ''; } catch (e) { homeBad = e.message; }
-    if (JSON.stringify([saved?.items, saved?.paid, homeBad]) !== was && !dialog.open) render();
+    if (JSON.stringify([saved?.items, saved?.paid, saved?.last, homeBad]) !== was && !dialog.open) render();
   }
   // 고른 사람의 예적금. 투자 계좌 하나만 볼 때는 없다
   const deposits = () => (view.account ? [] : (saved?.items || []).filter(Savings.isDeposit).map((x) => ({ ...x, who: Savings.ownerOf(x.owner, sample ? '나' : home?.me) })).filter((x) => !view.who || x.who === view.who));
@@ -117,15 +117,15 @@
       const l = assetPoints([a]), put = l.at(-1).base;
       return { put, later: 0, since: startOf(a.name)?.from || l[0].date, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null, auto: true };
     }
-    const put = Assets.principal(h.paid, h.paidAt, counted(), a.name);
+    const put = Assets.principal(h.paid, h.paidAt, netMoves(), a.name);
     return { put, later: put - h.paid, since: h.paidAt, now: x.total, missing: x.missing, gain: x.total - put, rate: put > 0 ? (x.total - put) / put : null };
   }
   // 이름이 같은 계좌만 가계부의 원금과 견준다. 한쪽에만 있는 계좌는 일부러 뺀 것일 수 있어 말하지 않는다
   const matched = (list) => (saved?.paid || []).flatMap((p) => {
     const a = list.find((x) => x.name === p.name), e = a && earned(a); if (!e) return [];
-    return [{ name: a.name, put: e.put, book: p.sum, ...Savings.compare({ put: e.put, book: p.sum, last: saved.last, today: today(), flows: counted().filter((t) => t.account === a.name).map((t) => ({ date: t.date, sum: Assets.flow(t) })) }) }];
+    return [{ name: a.name, put: e.put, book: p.sum, ...Savings.compare({ put: e.put, book: p.sum, last: saved.last, today: today(), flows: netMoves().filter((t) => t.account === a.name).map((t) => ({ date: t.date, sum: Assets.flow(t) })) }) }];
   });
-  const gapText = (m) => (m.state === 'same' ? '같습니다' : m.state === 'wait' ? (m.gap > 0 ? `${+m.since.slice(5, 7)}월 ${+m.since.slice(8)}일부터의 기록을 가계부에 적으면 맞습니다` : '가계부에 먼저 적은 입금을 기다립니다') : `${m.gap > 0 ? '폴리오' : '가계부'}가 ${won(Math.abs(m.gap))} 많습니다`);
+  const gapText = (m) => (m.state === 'same' ? (Math.abs(m.gap) < 1000 ? '같습니다' : '거의 같습니다') : m.state === 'wait' ? (m.gap > 0 ? `${+m.since.slice(5, 7)}월 ${+m.since.slice(8)}일부터의 기록을 가계부에 적으면 맞습니다` : '가계부에 먼저 적은 입금을 기다립니다') : `${m.gap > 0 ? '폴리오' : '가계부'}가 ${won(Math.abs(m.gap))} 많습니다`);
   const earnedText = (e) => `<b class="${tone(e.gain)}">${sign(e.gain)}${e.rate === null ? '' : ` (${pct(e.rate)})`}</b>`;
   const lastDeposit = (a) => data.trades.filter((t) => t.account === a.name && t.type === '입금' && t.source === '직접').reduce((m, t) => (!m || t.date >= m.date ? t : m), null)?.amount || habit(a).amount || '';
   const calcForm = (a, b) => { const v = b ? b.amount || '' : lastDeposit(a); return `<form data-form="calc" data-name="${esc(a.name)}"><div class="calc"><label>${habit(a).amount ? '이번 달 넣을 금액(원)' : '넣을 금액(원)'}<input name="amount" inputmode="numeric" value="${v === '' ? '' : cnt(v)}"></label><button class="main">계산하기</button></div><p class="msg bad" role="status"></p></form>`; };
@@ -272,6 +272,9 @@
     if (keptFrom?.[0] !== data.trades || keptFrom?.[1] !== data.paper) { const is = (t) => Assets.early(t, startOf(t.account)); kept = data.paper?.start ? data.trades.filter((t) => !is(t)) : data.trades; old = data.paper?.start ? ledgerRows(data.trades.filter(is)) : []; keptFrom = [data.trades, data.paper]; }
     return kept;
   }
+  // 원금을 셀 때만 쓴다. 잠시 나갔다 돌아온 주식은 넣고 뺀 돈으로 세지 않는다
+  let moneyOf = null, money = [];
+  function netMoves() { const l = counted(); if (moneyOf !== l) { money = Assets.returned(l); moneyOf = l; } return money; }
   // 증권사의 평균 단가에는 빼 둔 옛 거래가 섞여 있어, 새로 시작한 계좌는 시작한 뒤의 거래로 다시 구한다(수수료 포함). 수량이 맞을 때만 쓴다
   let ownOf = null, own = [];
   function valued(h) {
@@ -333,8 +336,8 @@
     // 새로 시작한 계좌는 시작한 날부터 넣고 뺀 돈이 원금이다
     for (const n of who) { const s = startOf(n); if (s && !(typed[n]?.at >= s.from)) typed[n] = { paid: 0, at: new Date(Date.parse(s.from) - 864e5).toISOString().slice(0, 10) }; }
     // 그래프에서만: 매매를 되짚을 수 없고 넣은 돈만 아는 계좌(IRP)는 그때까지의 원금을 금액으로 두어, 기록이 시작된 날 그래프가 갑자기 뛰지 않게 한다
-    if (fill) for (const n of onlyPaid(list)) for (const date of new Set(base.map((x) => x.date))) { const value = Assets.paidOn(typed[n].paid, typed[n].at, counted(), n, date); if (value > 0 && date < (began.get(n) || now)) base.push({ date, account: n, value }); }
-    return Assets.points([...base, ...live], counted(), who, typed).map((x) => (x.date < from ? { ...x, guess: true } : x));
+    if (fill) for (const n of onlyPaid(list)) for (const date of new Set(base.map((x) => x.date))) { const value = Assets.paidOn(typed[n].paid, typed[n].at, netMoves(), n, date); if (value > 0 && date < (began.get(n) || now)) base.push({ date, account: n, value }); }
+    return Assets.points([...base, ...live], netMoves(), who, typed).map((x) => (x.date < from ? { ...x, guess: true } : x));
   }
 
   // 고른 계좌가 모두 넣은 돈만 아는 계좌(IRP)인지. 이때 과거 금액은 계산한 순자산이 아니라 원금이다

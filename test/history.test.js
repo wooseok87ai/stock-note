@@ -63,6 +63,13 @@ test('청약으로 나간 돈과 받은 주식은 원금에서 서로 지워진�
   const moves = [F('2026-01-05', 'a', '출금', 500), F('2026-01-07', 'a', '입금', 480), { date: '2026-01-09', account: 'a', type: '입고', qty: 1, price: 20, amount: 0 }];
   assert.deepEqual(H.points([R('2026-01-02', 'a', 1000), R('2026-01-09', 'a', 1030)], moves, ['a']).map((x) => [x.base, x.gain]), [[1000, null], [1000, 30]]);
 });
+test('잠시 나갔다 돌아온 주식은 원금을 바꾸지 않는다', () => {
+  const S = (date, type, name, qty, amount) => ({ date, account: 'a', type, name, qty, price: 0, amount });
+  const moves = [S('2026-11-07', '출고', 'Q', 130, 1190), S('2026-11-11', '입고', 'Q', 130, 1170), S('2026-11-11', '입고', 'Z', 1, 50)], base = (m) => H.points([R('2026-11-01', 'a', 1000), R('2026-11-13', 'a', 1030)], m, ['a']).at(-1).base;
+  assert.equal(base(H.returned(moves)), 1050);                                       // Z는 새로 들어온 주식
+  assert.equal(base(H.returned([{ ...moves[0], qty: 100 }, moves[1]])), 980);         // 수량이 다르면 그대로 센다
+  assert.equal(moves[1].amount, 1170);
+});
 test('점을 솎아도 원금이 남는다', () => {
   const l = Array.from({ length: 200 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10), value: i, base: i * 2 })), t = require('../lib/curve.js').thin(l, false).list;
   assert.ok(t.length < 30 && t.every((x) => x.base === x.value * 2));
