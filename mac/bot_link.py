@@ -36,6 +36,9 @@ PRICE_EVERY = 600         # 가진 ETF의 시세를 새로 받는 간격(초)
 DIV_EVERY = 6 * 3600      # 분배금 발표를 새로 받는 간격(초)
 UNTAXED = {PARK}          # 미국에서 배당세를 떼지 않는 종목. 실제 입금 기록으로 확인한 것은 미국 국채 ETF뿐이다
 TAX = 0.15                # 나머지 ETF의 분배금에서 미국이 떼는 세금
+RIVALS = ("SPY", "QQQ", "SOXX")      # 수익률을 견줄 지수(S&P500, 나스닥100, 반도체)를 따라가는 ETF
+TREND_SIZE = 60           # 앱에 보내는 수익률 점의 수. 상태를 담는 칸이 작아 오래된 것은 드문드문 보낸다
+STATUS_SIZE = 7600        # 구글 시트의 스크립트는 상태가 8,000자를 넘으면 받지 않는다
 FEE = 0.001               # 매매 프로그램의 장부와 같은 수수료
 
 
@@ -85,6 +88,7 @@ def read_book(path: Path) -> dict | None:
             "unknown": sum(r[7] == "sending" or r[7] == "sent" and not r[8] for r in rows),
             "fills": [[r[0], r[5], round(r[6], 2)] for r in rows if r[5]],
             "moves": [[f"{r[1][:4]}-{r[1][4:6]}-{r[1][6:]}", r[3], r[5] if r[2] == "buy" else -r[5]] for r in rows if r[5]],
+            "deals": [(f"{r[1][:4]}-{r[1][4:6]}-{r[1][6:]}", -r[6] * (1 + FEE) if r[2] == "buy" else r[6] * (1 - FEE)) for r in rows if r[5]],
             "orders": [{"day": f"{r[1][:4]}-{r[1][4:6]}-{r[1][6:]}", "side": r[2], "code": r[3], "qty": r[4], "filled": r[5],
                         "price": round(r[6] / r[5], 2) if r[5] else 0, "status": r[7], "note": hide(r[9])[:80]} for r in rows[:-11:-1]]}
 
@@ -182,6 +186,46 @@ def fetch_prices(codes: list[str]) -> dict[str, float]:
         except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
             break                               # 막혔으면 나머지도 기다리지 않는다. 앱은 산 가격으로 계산한다
     return out
+
+
+def fetch_closes(codes: list[str], start: str) -> dict[str, dict[str, tuple[float, float]]]:
+    """start 앞뒤부터 날마다의 (종가, 분배금까지 넣은 종가). 장이 열려 있으면 오늘 칸은 지금 가격이다. 하나라도 못 받으면 오류를 낸다."""
+    out, since = {}, int((datetime.fromisoformat(start).replace(tzinfo=timezone.utc) - timedelta(days=10)).timestamp())
+    for code in codes:
+        res = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{code}", timeout=8, headers={"User-Agent": "Mozilla/5.0"},
+                           params={"period1": since, "period2": int(time.time()) + 86400, "interval": "1d"})
+        res.raise_for_status()
+        got = res.json()["chart"]["result"][0]
+        shift, raw, full = got["meta"].get("gmtoffset", -18000), got["indicators"]["quote"][0]["close"], got["indicators"]["adjclose"][0]["adjclose"]
+        out[code] = {f"{datetime.fromtimestamp(t + shift, timezone.utc):%Y-%m-%d}": (float(a), float(b)) for t, a, b in zip(got["timestamp"], raw, full) if a and b}
+    return out
+
+
+def trend(book: dict, closes: dict, known: dict, base: str) -> list[list[int]]:
+    """base 날의 종가를 0으로 둔 날마다의 수익률 [[YYMMDD, 자동매매, S&P500, 나스닥100, 반도체]], 0.01% 단위. 분배금은 양쪽 모두 넣는다."""
+    days = sorted(set.intersection(*(set(closes[c]) for c in RIVALS)))
+    first = next((d for d in reversed(days) if d <= base), None)
+    if not first or not book.get("capital"):
+        return []
+    out = []
+    for day in days[days.index(first):]:
+        moves, worth = [m for m in book["moves"] if m[0] <= day], book["capital"] + sum(v for d, v in book["deals"] if d <= day)
+        for code in {m[1] for m in moves}:
+            qty = sum(m[2] for m in moves if m[1] == code)
+            if qty:
+                worth += qty * closes[code][max(d for d in closes[code] if d <= day)][0]
+        worth += dividends(moves, {c: {x: a for x, a in v.items() if x <= day} for c, v in known.items()}, {k: a for k, a in book["income"].items() if k[1] <= day})["all"]
+        out.append([int(day[2:].replace("-", "")), *(round(10000 * (v - 1)) for v in (worth / book["capital"], *(closes[c][day][1] / closes[c][first][1] for c in RIVALS)))])
+    return thin(out)
+
+
+def thin(points: list, size: int = TREND_SIZE) -> list:
+    """최근 절반은 그대로 두고, 그 앞은 고른 간격으로 남긴다. 첫 점은 늘 남는다."""
+    if len(points) <= size:
+        return points
+    near = size // 2
+    old, far = points[:-near], size - near
+    return [old[i * (len(old) - 1) // (far - 1)] for i in range(far)] + points[-near:]
 
 
 def fetch_dividends(moves: list, known: dict) -> dict:
@@ -286,6 +330,8 @@ def post(home: Path, status: dict) -> dict:
     conf = read_json(home / "note.json")
     if not conf.get("url") or not conf.get("key"):
         raise OSError("note.json이 없습니다. run_note.sh로 구글 시트를 먼저 연결해 주세요.")
+    if status.get("trend") and len(json.dumps(status, ensure_ascii=False)) > STATUS_SIZE:      # 그래프 때문에 상태를 못 보내는 일이 없게 한다
+        status = {k: v for k, v in status.items() if k != "trend"}
     out = requests.post(conf["url"], data=json.dumps({"action": "beat", "status": status, "key": conf["key"]}).encode(), timeout=30, headers={"content-type": "text/plain"}).json()
     if not out.get("ok"):
         raise OSError("구글 시트의 스크립트를 새 것으로 바꿔 배포해 주세요." if out.get("error") == "unauthorized" else f"시트 오류: {out.get('error')}")
@@ -314,7 +360,7 @@ def sync_note(home: Path) -> None:
 def turn(home: Path, memory: dict, now: datetime) -> dict:
     """한 번 살피고 보내고 따른다. 바뀐 기억을 돌려준다."""
     bot = home / "soxx"
-    prices = {"prices": memory.get("prices") or {}}
+    prices = {"prices": memory.get("prices") or {}, "trend": memory.get("trend") or []}
     known = memory.get("dividends")
     out = post(home, {**look(bot, now, known=known), **prices, "done": memory.get("done") or {}})
     done = obey(bot, out.get("command"), memory.get("done") or {})
@@ -339,7 +385,7 @@ def cmd_watch(args) -> int:
             print("이미 돌고 있습니다.")
             return 0
         memory, trouble, asked = read_json(args.home / "botlink.json"), None, (0.0, [])
-        checked, owned = None, None
+        checked, owned, drawn = None, None, None
         while True:
             now = datetime.now()
             try:
@@ -358,6 +404,13 @@ def cmd_watch(args) -> int:
                         save(args.home, memory)
                     except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
                         checked -= DIV_EVERY - PRICE_EVERY      # 못 받으면 앞서 받은 값을 두고 10분 뒤에 다시 받는다
+                if book and (memory.get("trendFrom") or book["moves"]) and (drawn is None or codes != drawn[1] or time.monotonic() - drawn[0] >= (PRICE_EVERY if now.hour >= 22 or now.hour < 7 else 3600)):
+                    drawn = (time.monotonic(), codes)
+                    base = memory.get("trendFrom") or f"{datetime.fromisoformat(min(m[0] for m in book['moves'])) - timedelta(days=1):%Y-%m-%d}"      # 정해 둔 날이 없으면 처음 산 날의 전날
+                    try:
+                        memory = {**memory, "trend": trend(book, fetch_closes(sorted({*RIVALS, *ever}), base), memory.get("dividends") or {}, base)}
+                    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+                        pass                    # 앞서 받은 것을 그대로 보인다
                 if fills != memory.get("fills", []) and quiet(now):
                     memory = {**memory, "fills": fills}
                     save(args.home, memory)

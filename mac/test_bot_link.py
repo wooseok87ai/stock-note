@@ -221,3 +221,25 @@ def test_booked_income_is_counted_once(bot):
     db.commit()
     assert b.look(bot, now, known=known)["dividends"] == {"all": 25.4, "now": {"SOXX": 25.4}}
     assert b.look(bot, now)["dividends"]["all"] == 8.4      # 야후에서 못 받았어도 장부에 있는 것은 센다
+
+
+def test_trend_against_the_indexes(bot, monkeypatch):
+    db = sqlite3.connect(bot / "book.db")
+    db.executemany("INSERT INTO orders(day,stage,side,code,qty,status,no,filled,amount) VALUES(?,?,?,?,?,'done',1,?,?)", [("20261230", "park", "buy", "SGOV", 40, 40, 4000), ("20261231", "park", "sell", "SGOV", 10, 10, 1010)])
+    db.commit()
+    book = b.read_book(bot / "book.db")
+    flat = lambda *v: {d: (x, x) for d, x in zip(("2026-12-24", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"), v)}
+    closes = {"SPY": flat(90, 100, 101, 99, 100), "QQQ": flat(9, 10, 10, 11, 9), "SOXX": {**flat(9, 10, 10, 10, 10), "2026-12-31": (10, 10.5)}, "SGOV": flat(100, 100, 100, 100, 101)}
+    got = b.trend(book, closes, {"SGOV": {"2026-12-31": 0.5}}, "2026-12-28")
+    # 31일: 현금 5000-4004+1008.99, 30주 × 101, 분배금 40주 × 0.5
+    assert got == [[261228, 0, 0, 0, 0], [261229, 0, 100, 0, 0], [261230, round(-4 / 5000 * 1e4), -100, 1000, 0], [261231, round((5000 - 4004 + 1008.99 + 3030 + 20) / 5000 * 1e4 - 1e4), 0, -1000, 500]]
+    assert b.trend(book, closes, {}, "2026-12-27")[0][0] == 261224 and b.trend(book, closes, {}, "2020-01-01") == []      # 쉬는 날이면 그 앞의 거래일
+    many = [[i] for i in range(500)]
+    cut = b.thin(many)
+    assert len(cut) == 60 and cut[0] == [0] and cut[-31:] == many[-31:] and cut == sorted(cut) and len({x[0] for x in cut}) == 60
+    sent = []
+    monkeypatch.setattr(b, "read_json", lambda p: {"url": "x", "key": "k"})
+    monkeypatch.setattr(b.requests, "post", lambda url, data, **k: sent.append(json.loads(data)["status"]) or type("R", (), {"json": lambda s: {"ok": True}})())
+    b.post(bot, {"trend": got, "a": "가" * 7000})
+    b.post(bot, {"trend": got, "a": "가" * 7600})
+    assert ["trend" in s for s in sent] == [True, False]

@@ -211,3 +211,5 @@ main button.fold{display:flex;width:100%;min-height:44px;margin-top:4px}button.f
 .logo i{position:absolute;right:-4px;bottom:-3px;width:16px;height:12px;border-radius:3px;border:1.5px solid var(--bg);background:linear-gradient(#2b4a8b,#2b4a8b) 0 0/45% 55% no-repeat,repeating-linear-gradient(#c8313e 0 1.3px,#fff 1.3px 2.6px)}
 header{flex-wrap:wrap}#whose{order:3;width:100%}#whose .seg{display:flex}#whose .seg button{flex:1}
 @media(min-width:960px){#whose{order:0;width:auto;margin-right:8px}#whose .seg button{flex:none}}
+
+.keys.race{margin-top:2px}.keys.race b{color:var(--ink);font-weight:600}.keys.race b.up{color:var(--up)}.keys.race b.down{color:var(--down)}

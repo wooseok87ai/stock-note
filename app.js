@@ -226,6 +226,7 @@
     const lines = [lost ? `마지막 소식은 ${ago(age)}입니다. iMac이 꺼졌거나 잠들었을 수 있고, 그동안은 사고파는 주문이 나가지 않을 수 있습니다.` : '', s.state === 'stop' ? (s.canStart ? '새로 사지도, 신호가 나와도 팔지도 않습니다.' : `이유: ${s.reason || '모름'}. iMac에서 확인하고 resume으로 풀어 주세요.`) : '', s.state === 'off' ? '켜는 것은 iMac에서만 할 수 있습니다.' : '', ...(s.warn || [])].filter(Boolean);
     const held = botGain(s).held.map((h) => `<li><div class="item"><b>${esc(h.code)}</b><b class="num">${cnt(h.qty)}주</b><small>평균 ${usd(h.avg)}</small><small class="num ${h.gain ? tone(h.gain) : ''}">${h.gain === null ? '' : `${usdSign(h.gain)} (${pct(h.rate, 2)})`}</small></div></li>`).join('');
     const mark = (o) => (o.filled ? `${cnt(o.filled)}주 × ${usd(o.price)}` : { done: '체결 안 됨', rejected: '거절됨', sent: '체결 기다리는 중', sending: '결과 모름' }[o.status] || esc(o.status));
+    const race = raceOf(s);
     const heldList = `${held ? `<ul class="list">${held}</ul>` : s.capital ? '<p class="small" style="margin-top:12px">지금 가진 종목은 없습니다.</p>' : ''}`, orders = `${s.orders?.length ? `<ul class="list">${s.orders.map((o) => `<li><div class="item"><span>${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${cnt(o.qty)}주</span><span class="num">${mark(o)}</span><small>${esc(o.day.replace(/-/g, '.'))} 미국 날짜${o.status === 'rejected' && o.note ? `, ${esc(o.note)}` : ''}</small><span></span></div></li>`).join('')}</ul>` : '<p class="small">아직 낸 주문이 없습니다.</p>'}`;
     const ran = `<p class="small">${s.ran ? `마지막 확인 ${esc(s.ran.slice(5).replace('-', '/'))}` : '아직 확인한 적이 없습니다'}${s.bundles?.length ? `${/기준일 (\d{4}-\d\d-\d\d)/.test(s.signal) ? `, ${/기준일 (\d{4}-\d\d-\d\d)/.exec(s.signal)[1].slice(5).replace('-', '/')} 종가 기준. 가격은 달러입니다.` : ''}` : s.signal ? `<br>${esc(s.signal).replace(/\n|&#10;/g, '<br>')}` : ''}</p>`;
     return `${pc.matches ? '<div class="two" id="bot"><section>' : '<section id="bot">'}<h2>미국 ETF 자동매매</h2><p class="lamp ${tone_}" role="status"><b>${title}</b></p>
@@ -233,6 +234,7 @@
       ${waiting ? `<p class="small"><b>${w.act === 'stop' ? '정지' : '시작'} 요청을 보냈습니다.</b> ${late ? `iMac이 아직 답하지 않았습니다. ${w.act === 'stop' ? '주문이 계속 나갈 수 있으니 급하면 증권 앱을 확인하고 iMac에서 stop을 실행해 주세요.' : ''}` : 'iMac이 받으면 표시가 바뀝니다. 보통 1분 안에 됩니다.'}</p>` : s.done?.result && (s.state !== 'stop' || s.canStart) ? `<p class="small">마지막 요청(${esc((s.done.at || '').slice(5).replace('-', '/'))}): ${esc(s.done.result)}</p>` : ''}
       <div class="row">${s.state === 'on' || s.state === 'warn' ? `<button class="bad" data-do="botAsk" data-act="stop" ${waiting && w.act === 'stop' ? 'disabled' : ''}>정지</button>` : ''}${s.state === 'stop' && s.canStart ? `<button class="main" data-do="botAsk" data-act="start" ${lost || waiting && w.act === 'start' ? 'disabled' : ''}>시작</button>` : ''}</div>
       ${s.capital ? `<dl class="stats">${((g) => `<div><dt>지금 금액</dt><dd class="num">${usd(g.total)}</dd></div><div><dt>수익${g.blind ? ' (시세 없는 종목 제외)' : ''}</dt><dd class="num ${tone(g.gain)}">${usdSign(g.gain)} <small class="${tone(g.gain)}">${pct(g.rate, 2)}</small></dd></div>`)(botGain(s))}<div><dt>처음 맡긴 돈</dt><dd class="num">${usd(s.capital)}</dd></div><div><dt>안 쓰고 남은 돈</dt><dd class="num">${usd(s.cash)}</dd></div></dl>` : ''}
+      ${race.length > 1 ? `<h3>수익률 비교</h3><div class="keys race">${RACE.map(([n, c], i) => `<span style="--c:${c}">${n} <b class="num ${tone(race.at(-1).v[i])}">${pct(race.at(-1).v[i], 2)}</b></span>`).join('')}</div>${chart('race', (b) => raceChart(b, race))}` : ''}
       ${pc.matches && s.capital ? '' : heldList}
       ${pc.matches ? `${shareTable(s)}<h3>주문</h3>${orders}</section>
       <section><h2>신호</h2>${ran}${s.bundles?.length ? `<ul class="list">${s.bundles.map(bundle).join('')}</ul>` : ''}</section></div>`
@@ -240,11 +242,20 @@
       ${shareTable(s)}${s.bundles?.length ? `<h3>신호</h3><ul class="list">${s.bundles.map(bundle).join('')}</ul><h3>주문</h3>` : ''}
       ${orders}</details></section>`}`;
   }
+  // 자동매매를 시작하기 바로 전 종가를 0%로 둔 수익률. iMac이 [YYMMDD, 자동매매, S&P500, 나스닥100, 반도체]를 0.01% 단위로 보낸다
+  const RACE = [['내 수익률', 'var(--s1)'], ['S&amp;P500', 'var(--s3)'], ['나스닥100', 'var(--s4)'], ['반도체', 'var(--s7)']];
+  function raceOf(s) {
+    const l = (s.trend || []).map(([d, ...v]) => ({ date: `20${String(d).replace(/(..)(..)(..)/, '$1-$2-$3')}`, v: v.map((x) => x / 10000) })), g = botGain(s);
+    if (l.length && s.capital && !g.blind) l.at(-1).v[0] = g.rate;      // 위에 적힌 수익률과 같은 값으로 끝낸다
+    return l;
+  }
   function takeBot(out) { data.bot = out.bot; data.botAt = botAt = Date.now(); if (!sample) store(DATA, data); }
   function drawBot() {
     if ($('#todo')) $('#todo').innerHTML = todo();
     const el = $('#bot'); if (!el) return;
+    charts = charts.filter(([id]) => id !== 'race');
     const was = $('details', el)?.open; el.outerHTML = botBox();
+    drawCharts('race');
     if (was !== undefined) $('#bot details').open = was;
   }
   // 자동매매나 대시보드 화면을 보고 있을 때만 새로 묻는다. 요청을 보낸 뒤에는 자주 묻는다
@@ -390,7 +401,7 @@
   /* ---------- 그래프 ---------- */
   let charts = [];
   const chart = (id, draw) => { charts.push([id, draw]); return `<figure id="${id}"></figure>`; };
-  const drawCharts = () => { for (const [id, draw] of charts) { const b = document.getElementById(id); if (b?.clientWidth) draw(b); } };
+  const drawCharts = (only) => { for (const [id, draw] of charts) { if (only && id !== only) continue; const b = document.getElementById(id); if (b?.clientWidth) draw(b); } };
   function scale(lo, hi) {
     const raw = (hi - lo) / 4 || 1, u = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find((k) => k * u >= raw) * u, min = Math.floor(lo / step) * step, max = Math.max(min + step, Math.ceil(hi / step) * step), ticks = [];
     for (let v = min; v <= max + step / 2; v += step) ticks.push(Math.round(v));
@@ -417,6 +428,15 @@
     box.innerHTML = plot(W, H, label, `${lines(s, Y, W, R, 'var(--line)', 'var(--line)')}${marks.map(([x, t]) => `<text class="axis" x="${x}" y="${H - 6}" text-anchor="${x < 18 ? 'start' : 'middle'}">${t}</text>`).join('')}
       ${two ? between : `<path d="${path}V${floor}H${x0}Z" style="fill:var(--win)"/>`}<line class="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft);stroke-width:1" visibility="hidden"/><path d="${path}" style="fill:none;stroke:var(--s1);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"/><circle cx="${X(end.date)}" cy="${Y(end.value)}" r="4" style="fill:var(--s1);stroke:var(--bg);stroke-width:2.5"/>`);
     crosshair(box, W, list.map((x) => X(x.date)), (i) => text(list[i]));
+  }
+  // 여러 수익률을 한 자리에서 견주는 선. 내 수익률은 굵게, 맨 위에 그린다
+  function raceChart(box, list) {
+    const W = Math.max(280, box.clientWidth), H = W > 600 ? 280 : 230, R = 62, B = 26, T = 10, v = list.flatMap((x) => x.v.map((n) => n * 10000)), s = scale(Math.min(0, ...v), Math.max(0, ...v)), from = Date.parse(list[0].date), wide = Date.parse(list.at(-1).date) - from || 1;
+    const X = (x) => 5 + (Date.parse(x.date) - from) / wide * (W - R - 10), Y = (n) => T + (s.max - n * 10000) / (s.max - s.min) * (H - T - B), far = wide / 864e5 > 330; let last = -99;
+    const marks = list.map((x, i) => { const at = X(x); if (at - last < 52) return ''; last = at < 18 ? at + 18 : at; return `<text class="axis" x="${at}" y="${H - 6}" text-anchor="${at < 18 ? 'start' : at > W - R - 24 ? 'end' : 'middle'}">${far ? `${x.date.slice(2, 4)}.${+x.date.slice(5, 7)}` : `${+x.date.slice(5, 7)}/${+x.date.slice(8)}`}</text>`; }).join('');
+    box.innerHTML = plot(W, H, `수익률 비교. ${RACE.map(([n], i) => `${n.replace('&amp;', '&')} ${pct(list.at(-1).v[i], 2)}`).join(', ')}`, `${s.ticks.map((t) => `<line x1="0" x2="${W - R}" y1="${Y(t / 1e4)}" y2="${Y(t / 1e4)}" style="stroke:${t ? 'var(--line)' : 'var(--soft)'}"/><text class="axis" x="${W - R + 8}" y="${Y(t / 1e4) + 4}">${+(t / 100).toFixed(2)}%</text>`).join('')}${marks}<line class="cross" y1="${T}" y2="${H - B}" style="stroke:var(--soft);stroke-width:1" visibility="hidden"/>
+      ${[3, 2, 1, 0].map((i) => `<path d="${Curve.path(list.map((x) => [X(x), Y(x.v[i])]))}" style="fill:none;stroke:${RACE[i][1]};stroke-width:${i ? 1.7 : 3};stroke-linecap:round;stroke-linejoin:round"/><circle cx="${X(list.at(-1))}" cy="${Y(list.at(-1).v[i])}" r="4" style="fill:${RACE[i][1]};stroke:var(--bg);stroke-width:2"/>`).join('')}`);
+    crosshair(box, W, list.map(X), (i) => `${dot(list[i].date)}${RACE.map(([n], k) => `<br>${n} <b>${pct(list[i].v[k], 2)}</b>`).join('')}`);
   }
   // 0에서 위아래로 쌓는 막대. parts(x): [[값, 색], …]
   function columns(box, list, parts, label, text) {
