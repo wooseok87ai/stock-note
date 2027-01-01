@@ -328,3 +328,9 @@ def test_fund_prices(monkeypatch):
         return SimpleNamespace(json=lambda: {"result": got})
     monkeypatch.setattr(n.requests, "get", get)
     assert n.fund_prices({"가 펀드": "K1", "나 펀드": "없음", "다 펀드": "끊김"}) == {"가 펀드": [1234.5, "2026-12-01"]}
+    import past
+    monkeypatch.setattr(past, "world", lambda symbol, start: ({"2026-12-01": 10.0, "2026-12-02": 20.0}, []))
+    monkeypatch.setattr(n, "latest_rates", lambda curs: {"USD": 1300.0})
+    assert n.fund_prices({"미국 주식": "US:SPY"}) == {"미국 주식": [26000.0, "2026-12-02"]}
+    monkeypatch.setattr(n, "latest_rates", lambda curs: {})
+    assert n.fund_prices({"미국 주식": "US:SPY"}) == {}

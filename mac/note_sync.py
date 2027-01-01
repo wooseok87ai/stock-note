@@ -581,10 +581,15 @@ def extra_past(home: Path, out: dict) -> dict:
 
 
 def fund_prices(funds: dict) -> dict:
-    """펀드의 마지막 기준가(1,000좌 값). {이름: [가격, 날짜]}. 못 받은 펀드는 빼고 보낸다."""
+    """펀드의 마지막 기준가(1,000좌 값). {이름: [가격, 날짜]}. 코드가 "US:SPY" 모양이면 미국 종가를 원화로 바꾼 값. 못 받은 것은 빼고 보낸다."""
     out = {}
     for name, code in funds.items():
         try:
+            if code.startswith("US:"):
+                import past
+                daily, rate = past.world(code[3:], (date.today() - timedelta(days=15)).isoformat())[0], latest_rates({"USD"})["USD"]
+                out[name] = [round(daily[max(daily)] * rate, 2), max(daily)]
+                continue
             res = requests.get("https://m.stock.naver.com/front-api/fund/detail", params={"fundCode": code}, timeout=20,
                                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://m.stock.naver.com/"})
             got = res.json()["result"]

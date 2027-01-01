@@ -127,3 +127,18 @@ test('미래에셋증권의 자세한 형식: 한 거래가 두 줄이고 세금
   }
   for (const long of ['삼성 KODEX TDF2050액티브증권상장지수투자신탁[혼합', '삼성 KODEX 적격 TDF2050액티브증권상장지수투자신탁']) assert.equal(I.shortName(long, NAMES).code, '434060');      // 이름이 바뀐 같은 상품
 });
+test('미래에셋증권의 해외 주식: 환전에 나간 원화를 산 값으로 적고, 분할과 바뀐 이름을 이어 현금이 맞는다', () => {
+  const L = require('../lib/ledger.js'), row = (d, k, q, a, b, n = '', p = '-', f = '0.00', net = a) => [[d, k, q, a, b, f, '0'], [n, p, net, '0', '0', '0 / 0']];
+  const top = [['거래일자', '거래종류', '거래수량', '거래금액', '예수금잔고', '수수료', '미수총잔고'], ['종목명', '단가', '입출금액', '유가잔고', '제세금합', '미수발생/변제금']];
+  const OLD = 'ISHARES TRUST ISHARES SEMICONDUC', NEW = 'ISHARES SEMICONDUCTOR';
+  const rows = [...row('2026.12.21', '배당금외화입금', '0', '0', '0', NEW, '1,300.00'), ...row('2026.11.05', '액면분할입고(해외)', '2', '0', '0', NEW, '35.00'), ...row('2026.11.05', '액면분할입고(해외)', '4', '0', '0', NEW, '33.00'), ...row('2026.11.05', '액면분할출고(해외)', '2', '0', '0', NEW, '100.00'),
+    ...row('2026.10.01', '외화매도원화입금', '0', '700', '71,700'), ...row('2026.10.01', '외화매도외화출금', '0', '0', '0', '미국달러', '1,300.00'), ...row('2026.09.21', '배당금외화입금', '0', '0', '0', OLD, '1,300.00'),
+    ...row('2026.07.01', '선환전차액입금', '0', '1,000', '71,000'), ...row('2026.07.01', '외화매수외화입금', '0', '0', '0', '미국달러', '1,300.00'), ...row('2026.07.01', '외화매수원화출금(미수)', '0', '130,000', '70,000'), ...row('2026.07.01', '해외주식매수출금', '0', '0', '0', '미국달러', '-', '0.20'), ...row('2026.07.01', '해외주식매수입고', '2', '0', '0', OLD, '49.90', '0.20'),
+    ...row('2026.06.30', '이체입금', '0', '200,000', '200,000')];
+  const read = (list) => { const table = [...top, ...list]; return I.parse(table, I.detect(table), 'a', NAMES); };
+  const r = read(rows), full = L.closing(r.trades, r.balances.a);
+  assert.equal(r.cut, false); assert.equal(r.balances.a, 71700); assert.equal(r.skipped.foreign, 2);
+  assert.deepEqual(full.positions.map((p) => [p.code, p.name, p.qty, p.avg]), [['', 'iShares Semiconductor ETF (SOXX)', 6, 21500]]);
+  assert.deepEqual([full.cash, full.paid], [71700, 200000]);
+  assert.deepEqual(read(rows.slice(0, 8)).trades.map((t) => [t.type, t.qty]), [['입고', 4]]);      // 산 기록이 없는 파일
+});
