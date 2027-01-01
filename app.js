@@ -949,29 +949,33 @@
   function importStart() {
     if (!data.accounts.length) { editAccount(''); $('.msg', dialog).textContent = '거래를 넣을 계좌를 먼저 만들어 주세요.'; return; }
     open(`<form data-form="importRead"><h2>거래내역 넣기</h2><label>어느 계좌의 거래인가요? (파일에 계좌 칸이 있으면 그것을 따릅니다)<select name="account">${data.accounts.map((a) => `<option>${esc(a.name)}</option>`).join('')}</select></label>
-      <div class="row"></div><label>나무증권에서 받은 파일 (엑셀, CSV)<input type="file" name="file" accept=".xlsx,.xls,.csv,.txt"></label>
+      <div class="row"></div><label>증권사에서 받은 파일 (엑셀, CSV, 여러 개 가능)<input type="file" name="file" multiple accept=".xlsx,.xls,.csv,.txt"></label>
       <div class="row"></div><label>또는 표를 복사해 붙여넣기<textarea name="text" placeholder="거래일자, 구분, 종목명 같은 머리글 줄까지 함께 붙여넣어 주세요"></textarea></label>
       <p class="small">파일은 이 기기 안에서만 읽습니다. 계좌번호와 입출금 상대 이름은 저장하지 않습니다.</p>${foot('읽기')}</form>`);
   }
   const script = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('엑셀을 읽는 도구를 받지 못했습니다. 인터넷 연결을 확인해 주세요.')); document.head.append(s); });
   async function importRead(form) {
-    const f = new FormData(form), file = f.get('file'), text = f.get('text');
+    const f = new FormData(form), files = f.getAll('file').filter((x) => x.size), text = f.get('text');
     let got;
-    if (file?.size) {
-      if (file.size > 20e6) throw new Error('파일이 너무 큽니다. 기간을 나누어 받아 주세요.');
+    if (files.length) {
+      if (files.some((x) => x.size > 20e6)) throw new Error('파일이 너무 큽니다. 기간을 나누어 받아 주세요.');
       if (!window.XLSX) await script('vendor/xlsx.full.min.js');
-      try { got = I.fromFile(window.XLSX, new Uint8Array(await file.arrayBuffer()), file.name); }
+      const list = [];
+      try { for (const x of files) list.push(I.fromFile(window.XLSX, new Uint8Array(await x.arrayBuffer()), x.name)); }
       catch (e) { throw new Error(/password|encrypt/i.test(e.message) ? '암호가 걸린 파일입니다. 엑셀에서 암호를 풀고 저장한 뒤 넣어 주세요.' : '이 파일을 읽지 못했습니다. 엑셀에서 열어 .xlsx로 다시 저장한 뒤 넣어 주세요.'); }
+      got = list.length > 1 && list.every((x) => x.found) ? I.join(list) : list.find((x) => !x.found) || list[0];
+      if (!got) throw new Error('파일마다 칸이 달라 한 번에 넣을 수 없습니다. 하나씩 넣어 주세요.');
     } else if (text.trim()) { const table = I.fromText(text); got = { table, found: I.detect(table) }; }
     else throw new Error('파일을 고르거나 표를 붙여넣어 주세요.');
     if (!got.found) throw new Error('거래일자, 거래구분, 종목명 같은 머리글을 찾지 못했습니다. 주식 거래내역 파일이 맞는지 확인해 주세요.');
+    if (I.isMirae(got.found)) got.names = await loadNames();
     const from = I.accountsIn(got.table, got.found);
     // 계좌 칸이 있고 계좌가 여럿이면 하나씩 짝을 지어 한 번에 넣는다
     pending = { ...got, account: f.get('account'), pairs: from.length > 1 ? new Map(from.map((x) => [x, data.accounts.find((a) => a.name.replace(/\s/g, '') === x.replace(/\s/g, ''))?.name || ''])) : null };
     importPreview();
   }
   function importPreview() {
-    const { table, found, account: name, pairs } = pending, r = I.parse(table, found, pairs ? (x) => pairs.get(x) || '' : name), froms = new Map(data.accounts.map((a) => [a.name, a.autoFrom]));
+    const { table, found, account: name, pairs, names } = pending, r = I.parse(table, found, pairs ? (x) => pairs.get(x) || '' : name, names), froms = new Map(data.accounts.map((a) => [a.name, a.autoFrom]));
     const usable = r.trades.filter((t) => !froms.get(t.account) || t.date < froms.get(t.account));
     // 직접 적은 거래 가운데 파일에도 있는 것(이레 안의 같은 종목 매매, 같은 금액의 입출금)만 겹친 것으로 보고 바꿔 넣는다. 증권사 파일의 날짜는 결제일일 수 있다
     const close = (x, y) => Math.abs(new Date(x) - new Date(y)) <= 7 * 864e5, twin = (t) => usable.some((x) => x.account === t.account && x.type === t.type && close(x.date, t.date) && (t.qty ? (t.code ? x.code === t.code : x.name === t.name) : Math.round(L.gross(x)) === Math.round(L.gross(t))));
@@ -979,17 +983,19 @@
     const rest = swap ? data.trades.filter((t) => !own.includes(t)) : data.trades, fresh = L.onlyNew(rest, usable), s = r.skipped, days = fresh.map((t) => t.date).sort();
     // 계좌마다 수량, 현금, 원금도 맞출 수 있는지 본다
     const fits = [...new Set(r.trades.map((t) => t.account))].filter((n) => !data.accounts.find((a) => a.name === n)?.autoAt).map((n) => {
-      const list = r.trades.filter((t) => t.account === n), full = L.closing(list, r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
+      const list = r.trades.filter((t) => t.account === n), old = rest.filter((t) => t.account === n), whole = L.closing(list, r.balances[n]), full = whole || L.closing([...old, ...fresh.filter((t) => t.account === n)], r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
       const paid = full ? full.paid : list.reduce((v, t) => v + (t.type === '입금' ? L.gross(t) : t.type === '출금' ? -L.gross(t) : 0), 0), last = list.map((t) => t.date).sort().at(-1), had = habit(a).paid;
+      // 달마다 이어 넣는 파일: 지금까지의 거래가 앱의 수량과 현금에 꼭 맞으면, 새 거래만큼 바꿔도 안전하다
+      const was = !whole && full ? L.closing(old, +a.cash || 0) : null, held = mine.filter((h) => h.qty > 0), grows = !!was && was.positions.length === held.length && was.positions.every((x) => held.some((h) => L.same(h, x) && Math.abs(h.qty - x.qty) < 1e-6));
       const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => L.same(h, x))?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
-      return { n, full, paid, last, had, now, shares: r.targets[n] || {}, risky: now.length > 0 && mine.some((h) => h.qty > 0) };
+      return { n, full, paid, last, had, now, shares: r.targets[n] || {}, risky: !grows && now.length > 0 && mine.some((h) => h.qty > 0), next: grows && had === was.paid };
     }).filter((x) => x.full || x.paid > 0);
     Object.assign(pending, { fresh, rest, fits });
     const tick = (name, n, on, text) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(n)}" ${on ? 'checked' : ''}>${text}</label>`;
     const extra = `${own.length ? `<label class="check"><input type="checkbox" data-swap ${swap ? 'checked' : ''}>직접 적은 거래 가운데 파일에도 있는 ${own.length}건을 파일의 거래로 바꾸기</label><details><summary>바꿀 거래 보기</summary><p class="small">${own.map((t) => `${dot(t.date)} ${esc(t.type)} ${esc(t.name || t.code)} ${t.qty ? cnt(t.qty) + '주' : won(L.gross(t))}`).join('<br>')}</p></details>` : ''}${fits.map((x) => `<h3>${esc(x.n)}</h3>${x.full ? `${tick('fit', x.n, !x.risky, `수량, 평균 단가, 현금을 파일(${dot(x.last)}까지)에 맞추기`)}${x.now.length ? `${x.risky ? '<p class="small">앱에 적은 것과 다릅니다. 파일이 맞을 때만 표시해 주세요.</p>' : ''}<table><tr><th>앱과 다른 것</th><th class="n">지금 앱</th><th class="n">파일</th></tr>${x.now.map(([n, a, b, f]) => `<tr><td>${esc(n)}</td><td class="n">${f(a)}</td><td class="n">${f(b)}</td></tr>`).join('')}</table>` : '<p class="small">지금 앱의 수량과 현금이 파일과 같습니다.</p>'}` : ''}
-      ${tick('principal', x.n, x.full && (!x.had || x.had === x.paid), `원금을 ${won(x.paid)}으로 적기${x.had && x.had !== x.paid ? ` (지금 앱은 ${won(x.had)})` : ''}`)}${x.full ? '' : '<p class="small">파일에 있는 입금의 합계입니다. 처음부터의 입금이 모두 들어 있을 때만 표시해 주세요.</p>'}`).join('')}`;
+      ${tick('principal', x.n, x.full && (!x.had || x.had === x.paid || x.next), `원금을 ${won(x.paid)}으로 적기${x.had && x.had !== x.paid ? ` (지금 앱은 ${won(x.had)})` : ''}`)}${x.full ? '' : '<p class="small">파일에 있는 입금의 합계입니다. 처음부터의 입금이 모두 들어 있을 때만 표시해 주세요.</p>'}`).join('')}`;
     const lines = [[r.trades.length - usable.length, '건은 iMac이 자동으로 읽는 기간이라 뺐습니다'], [s.other, '건은 넣을 계좌를 고르지 않아 뺐습니다'], [usable.length - fresh.length, '건은 이미 있어 뺐습니다'], [s.cancelled, '건은 취소나 정정이라 뺐습니다'], [s.foreign, '건은 원화가 아니라 뺐습니다'], [s.empty, '건은 수량이나 금액이 없어 뺐습니다'], [fresh.filter((t) => t.type === '기타').length, '건은 종류를 몰라 "기타"로 넣습니다'], [fresh.filter((t) => ['매수', '매도'].includes(t.type) && !(t.price > 0)).length, '건은 단가가 비어 있습니다']].filter((l) => l[0]);
-    open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}${pairs ? '' : `, ${esc(name)}`}</p>` : ''}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
+    open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}${pairs ? '' : `, ${esc(name)}`}</p>` : ''}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${r.cut && !fits.some((x) => x.full) ? '<p class="bad">파일이 중간에서 끊긴 것 같습니다. 조회 화면에서 거래를 끝까지 펼친 뒤 다시 저장해 주세요.</p>' : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
       <div class="wide"><table><tr><th>날짜</th><th>구분</th><th>종목</th><th class="n">수량</th><th class="n">단가</th><th class="n">비용</th></tr>${fresh.slice(-8).reverse().map((t) => `<tr><td class="num">${t.date.slice(2).replace(/-/g, '.')}</td><td>${t.type}</td><td>${esc(t.name || t.code)}</td><td class="n">${t.qty ? cnt(t.qty) : ''}</td><td class="n">${t.qty ? cnt(Math.round(t.price)) : won(t.amount)}</td><td class="n">${cnt(Math.round(t.fee + t.tax))}</td></tr>`).join('')}</table></div>
       ${extra}<details><summary>칸이 잘못 읽혔으면 고치기</summary><div class="grid">${Object.keys(I.LABELS).map((k) => `<label>${I.LABELS[k]}<select data-map="${k}"><option value="">없음</option>${found.header.map((h, i) => (h ? `<option value="${i}" ${found.map[k]?.[0] === i ? 'selected' : ''}>${esc(h)}</option>` : '')).join('')}</select></label>`).join('')}</div></details>
       ${fresh.length || fits.length ? foot(fresh.length ? `${fresh.length}건 넣기` : '파일에 맞추기') : '<div class="row"><button type="button" data-do="close">닫기</button></div>'}</form>`);

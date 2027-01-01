@@ -91,3 +91,39 @@ test('코드가 없는 펀드는 이름으로 묶고 마지막 기준가를 돌�
   assert.deepEqual(r.targets, { 연금: { '나 펀드': 60 } });
   assert.ok(L.same({ code: '', name: '가' }, { code: '', name: '가' }) && !L.same({ code: '', name: '가' }, { code: '', name: '나' }) && !L.same({ code: '005930', name: '가' }, { code: '', name: '가' }));
 });
+
+// 미래에셋증권: 종목 줄과 돈 줄이 따로 나오고, 최신이 위다. 아래는 지어낸 거래다
+const HEAD = ['거래일자', '거래종류', '종목명', '거래수량', '거래금액', '외화거래금액', '수수료', '예수금잔고'];
+const SEMI = '삼성 KODEX 반도체 증권상장지수투자신탁[주식]', NAS = '한국투자 ACE 미국나스닥100증권상장지수투자신탁(주식)';
+const late = [HEAD, ['2026.11.03', 'ETF/상장클래스 분배금입금', NAS, '0', '50', '0.00', '0.00', '545'], ['2026.11.02', '주식매도입금', '', '0', '120', '0.00', '1.00', '495'], ['2026.11.02', '주식매도출고', SEMI, '1', '120', '0.00', '1.00', '0']];
+const early = [HEAD, ['2026.10.27', '주식매수출금', '', '0', '620', '0.00', '4.00', '376'], ['2026.10.27', '주식매수입고', SEMI, '2', '220', '0.00', '2.00', '0'], ['2026.10.27', '주식매수입고', NAS, '4', '200', '0.00', '1.00', '0'], ['2026.10.27', '주식매수입고', NAS, '4', '200', '0.00', '1.00', '0'], ['2026.10.23', '계좌대체입금', '', '0', '1,000', '0.00', '0.00', '1,000']];
+const NAMES = new Map([['091160', 'KODEX 반도체'], ['494310', 'KODEX 반도체레버리지'], ['367380', 'ACE 미국나스닥100'], ['434060', 'KODEX TDF2050액티브 적격'], ['446770', 'ACE 글로벌반도체TOP4 Plus'], ['005930', '삼성전자']]);
+const got = (table) => ({ table, found: I.detect(table) });
+test('미래에셋증권 파일: 돈 줄은 거래로 세지 않고, 긴 이름을 시세표의 이름과 코드로 바꾼다', () => {
+  const r = I.parse(early, I.detect(early), 'a', NAMES);
+  assert.deepEqual(r.trades.map((t) => [t.date, t.type, t.code, t.name, t.qty, t.price, t.fee]), [['2026-10-23', '입금', '', '', 0, 0, 0], ['2026-10-27', '매수', '367380', 'ACE 미국나스닥100', 4, 50, 1], ['2026-10-27', '매수', '367380', 'ACE 미국나스닥100', 4, 50, 1], ['2026-10-27', '매수', '091160', 'KODEX 반도체', 2, 110, 2]]);
+  assert.equal(r.balances.a, 376); assert.equal(r.skipped.empty, 0); assert.equal(r.cut, false);
+  assert.equal(I.parse(early.slice(0, 4), I.detect(early), 'a', NAMES).cut, true);      // 10월 27일 종목 줄이 모자란다
+  for (const [long, code] of [['삼성 KODEX 적격 TDF2050액티브증권상장지수투자신탁', '434060'], ['한국투자 ACE 글로벌반도체TOP4 Plus증권상장지수투자', '446770'], ['삼성전자', '005930'], ['모름 없는이름증권상장지수투자신탁', undefined]]) assert.equal(I.shortName(long, NAMES)?.code, code);
+});
+test('나눠 받은 파일을 이으면 처음부터의 현금이 예수금과 맞고, 겹친 줄은 한 번만 센다', () => {
+  const L = require('../lib/ledger.js');
+  for (const list of [[early, late], [late, early], [late, [HEAD, ...late.slice(2), ...early.slice(1)]]]) {
+    const g = I.join(list.map(got)), r = I.parse(g.table, g.found, 'a', NAMES), full = L.closing(r.trades, r.balances.a);
+    assert.equal(r.balances.a, 545); assert.equal(r.cut, false); assert.equal(full.paid, 1000);
+    assert.deepEqual(full.positions.map((p) => [p.code, p.qty]).sort(), [['091160', 1], ['367380', 8]]);
+  }
+  assert.equal(I.join([got(early), got([['거래일자', '구분', '종목명', '수량'], ['2026-01-01', '매수', '가', '1']])]), null);
+});
+test('미래에셋증권의 자세한 형식: 한 거래가 두 줄이고 세금과 단가가 있다', () => {
+  const wide = (rows) => [['거래내역'], ['거래일자', '거래종류', '거래수량', '거래금액', '예수금잔고', '수수료', '미수총잔고'], ['종목명', '단가', '입출금액', '유가잔고', '제세금합', '미수발생/변제금'], ...rows];
+  const sell = [['2026.11.02', '주식매도입금', '0', '120', '494', '1.00', '0'], ['', '-', '118', '0', '1', '0 / 0'], ['2026.11.02', '주식매도출고', '1', '120', '0', '1.00', '0'], ['가나다 주식회사 보통주', '120.00', '0', '1', '1', '0 / 0']];
+  const buy = [['2026.10.27', '주식매수출금', '0', '220', '376', '2.00', '0'], ['', '-', '222', '0', '0', '0 / 0'], ['2026.10.27', '주식매수입고', '2', '220', '0', '2.00', '0'], ['가나다 주식회사 보통주', '110.00', '0', '2', '0', '0 / 0'], ['2026.10.23', '계좌대체입금', '0', '598', '598', '0.00', '0'], ['', '-', '598', '0', '0', '0 / 0']];
+  const L = require('../lib/ledger.js'), names = new Map([['123450', '가나다']]), whole = got(wide([...sell, ...buy]));
+  for (const g of [whole, I.join([got(wide(buy)), got(wide(sell))])]) {
+    const r = I.parse(g.table, g.found, 'a', names), full = L.closing(r.trades, r.balances.a);
+    assert.deepEqual(r.trades.map((t) => [t.type, t.code, t.qty, t.price, t.fee, t.tax]), [['입금', '', 0, 0, 0, 0], ['매수', '123450', 2, 110, 2, 0], ['매도', '123450', 1, 120, 1, 1]]);
+    assert.deepEqual([full.cash, full.paid, full.positions[0].qty], [494, 598, 1]);
+  }
+  for (const long of ['삼성 KODEX TDF2050액티브증권상장지수투자신탁[혼합', '삼성 KODEX 적격 TDF2050액티브증권상장지수투자신탁']) assert.equal(I.shortName(long, NAMES).code, '434060');      // 이름이 바뀐 같은 상품
+});
