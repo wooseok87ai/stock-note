@@ -31,9 +31,9 @@ from nhplug import NhplugError, call, load_env, status_of
 HOME = Path.home() / "StockData"
 AGENT = "local.stockdata.note"
 TRADES, ASSETS, BALANCE = "/common/inquiry/v1/totalTransaction", "/krstock/inquiry/v1/assetStatus", "/krstock/inquiry/v1/balance"
-OVERSEAS, DAILY = "/gbstock/inquiry/v1/balance", "/gbstock/inquiry/v1/dailyTransaction"
-# 이 프로그램이 부를 수 있는 주소는 조회용 여섯 개뿐이다.
-ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS, DAILY}
+OVERSEAS, DAILY, MARGIN = "/gbstock/inquiry/v1/balance", "/gbstock/inquiry/v1/dailyTransaction", "/gbstock/inquiry/v1/margin"
+# 이 프로그램이 부를 수 있는 주소는 아래의 조회용뿐이다.
+ALLOWED = {"/n2/acctinfo", TRADES, ASSETS, BALANCE, OVERSEAS, DAILY, MARGIN}
 NATIONS = {"200": ("미국", "USD"), "070": ("일본", "JPY"), "120": ("홍콩", "HKD"), "160": ("상해", "CNY"), "170": ("심천", "CNY")}
 CURRENCIES = {"USD": "달러", "JPY": "엔", "HKD": "홍콩달러", "CNY": "위안", "EUR": "유로", "GBP": "파운드"}
 FX_URL = "https://api.frankfurter.dev/v1/{0}..{1}"      # 유럽중앙은행 고시 환율. 통화와 날짜만 보낸다
@@ -377,6 +377,25 @@ def split_money(rows: list[dict], fx_cash: float) -> tuple[list[dict], list[dict
     return merge_held(money), rest
 
 
+def after_settlement(act_no: str, money: list[dict]) -> bool:
+    """외화 현금을 결제가 끝난 뒤의 금액으로 바꾼다. 증권사의 외화예수금에는 이미 산 주식의 결제 전 대금이 남아 있어, 그대로 더하면 두 번 세게 된다.
+    지금 예수금이 자산현황과 같은 통화만 바꾼다. 확인하지 못한 통화가 있으면 거짓."""
+    try:
+        rows = {currency(r): r for p in ask(MARGIN, {"act_no": act_no}) for r in (p.get("Output_0") or [])}
+    except NhplugError:
+        return False
+    sure = True
+    for m in money:
+        r = next((r for cur, r in rows.items() if m["name"] == f"{CURRENCIES.get(cur, '외화')} 예수금"), {})
+        now, later, held = num(r.get("fc_dca")), r.get("stl_af_fc_dca"), num(r.get("orr_wtm")) or num(r.get("fc_mgg_amt"))
+        if str(later or "").strip() == "" or abs(now - m["qty"]) > max(1, m["qty"] * 0.01) or num(later) < 0 or num(later) == 0 and now > 1 and not held:
+            sure = False
+            continue
+        m["qty"] = tidy(num(later))
+    money[:] = [m for m in money if m["qty"] > 0]
+    return sure
+
+
 def from_status(rows: list[dict], domestic: float, total: float) -> list[dict]:
     """자산현황의 해외 줄을 원화로. 금액이 원화인지 외화인지 문서에 없어, 총평가금액과 맞아떨어지는 쪽을 고른다. 둘 다 아니면 비운다."""
     rates = latest_rates({currency(r) for r in rows})
@@ -448,8 +467,10 @@ def fetch_assets(act_no: str, overseas: bool = False, info: dict | None = None) 
     loan = loan or num(head.get("fnn_amt"))
     if loan > 0:
         held.append({"code": "", "name": DEBT, "qty": -1, "avg": tidy(loan), "manual": tidy(loan)})
-    held += money
     cash += 0 if money else fx_cash
+    if money and not after_settlement(act_no, money):
+        note = " / ".join(x for x in (note, "결제 전 외화 대금을 확인하지 못했습니다") if x)
+    held += money
     if info is not None:
         info.update(net=num(head.get("nas_amt")), fx=fx_cash)
     return held, tidy(cash), note

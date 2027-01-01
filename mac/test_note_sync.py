@@ -282,11 +282,12 @@ def test_add_reads_unlisted_account(monkeypatch, tmp_path, capsys):
     assert "***-02-******" in out and "읽히지 않습니다" in out and "987654" not in out and "777" not in out
 
 
-def dollars(monkeypatch, rows, head):
+def dollars(monkeypatch, rows, head, margin=None):
     monkeypatch.setattr(n, "fetch_rates", lambda *a: {"2026-12-24": 1330.0})
     stock = {"iem_nm": "애플", "cns_bse_bnc_qty": 2, "krw_abk_amt": 400, "krw_eal_amt": 600}
     monkeypatch.setattr(n, "call", lambda path, body, **k: (
         {"Output_0": head, "Output_1": rows} if path == n.ASSETS else {} if path == n.BALANCE
+        else {"Output_0": [margin or {"cur_cd": "USD", "fc_dca": "100.00", "stl_af_fc_dca": "100.00"}]} if path == n.MARGIN
         else {"Output_0": {"krw_dca": 0}, "Output_1": [stock] if body["fc_sec_trd_nat_cd"] == "200" else []}, meta()))
     info = {}
     held, cash, note = n.fetch_assets("1", True, info)
@@ -302,6 +303,17 @@ def test_dollar_cash_is_counted_once(monkeypatch, name, cur):
     # 현금은 증권 앱의 D+2 예수금 그대로이고, 순자산과의 차이가 외화만큼이면 알린다
     held, cash, _, gap = dollars(monkeypatch, [apple, coin], {"nxt2_dd_dca": 135000, "krw_tsl_fc_dca": 134000, "nas_amt": 135600})
     assert held == right[0] and cash == 135000 and "외화예수금과 같음" in gap
+
+
+def test_unsettled_purchase_is_not_dollar_cash(monkeypatch):
+    rows = [{"iem_nm": "애플", "itg_bnc_qty": 2, "cur_cd": "USD"}, {"iem_nm": "달러", "itg_bnc_qty": 100, "eal_amt": 134000, "cur_cd": "USD"}]
+    head = {"nxt2_dd_dca": 1000, "krw_tsl_fc_dca": 134000, "nas_amt": 28400}
+    usd = lambda later, **k: {"cur_cd": "USD", "fc_dca": "100.00", "stl_af_fc_dca": later, **k}
+    assert dollars(monkeypatch, rows, head, usd("20.00", orr_wtm="80.00")) == ([("애플", 2, 600), ("달러 예수금", 20, 26800)], 1000, "", "앱 계산이 증권사보다 +0.00%")
+    assert dollars(monkeypatch, rows, head, usd("0", orr_wtm="100.00"))[0] == [("애플", 2, 600)]
+    for odd in (usd(""), usd("0"), usd("-5", orr_wtm="105"), {**usd("20.00"), "fc_dca": "55"}):      # 확인하지 못하면 그대로 두고 알린다
+        held, _, note, _ = dollars(monkeypatch, rows, head, odd)
+        assert held[1] == ("달러 예수금", 100, 134000) and "확인하지 못했습니다" in note
 
 
 def test_dollar_named_stock_and_no_dollar_row(monkeypatch):
