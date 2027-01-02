@@ -4,6 +4,8 @@
     python note_sync.py run        지금 읽어서 보낸다
     python note_sync.py name 06 추가저축    가운데 번호가 06인 계좌를 이 이름으로 더한다
     python note_sync.py add        계좌 목록에 안 나오는 내 계좌를 번호로 조회해 보고, 읽히면 더한다
+    python note_sync.py link       증권사 API에 새로 보이는 계좌를 번호 대신 순서로 보여 준다
+    python note_sync.py link 1 연금저축1 2027-06-30    1번 계좌를 앱의 그 계좌에 잇는다. 날짜까지의 거래는 파일로 넣은 것을 그대로 둔다
     python note_sync.py check      계좌마다 무엇이 읽히는지 살펴본다 (보내지 않으며, 금액과 계좌번호는 가린다)
     python note_sync.py auto-on    매일 저녁 모의투자가 끝나면 자동으로 보낸다 (Mac)
     python note_sync.py auto-off   자동 실행 해제
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import importlib
 import json
 import os
 import plistlib
@@ -569,8 +572,10 @@ def read_past(home: Path, conf: dict, today: date) -> dict:
         saved = {}
     if saved.get("version") != PAST_VERSION:
         saved = {"version": PAST_VERSION, "accounts": {}}
-    out, changed = {}, False
+    out, changed, ready = {}, False, extra_past(home, {})
     for a in conf["accounts"]:
+        if a["name"] in ready or a.get("broker", "namu") != "namu":      # 파일로 이미 계산해 둔 계좌는 자동으로 읽게 된 뒤에도 그 값을 쓴다
+            continue
         old = saved["accounts"].get(a["name"])
         if not old or old["since"] != a["since"]:
             try:
@@ -670,7 +675,8 @@ def cmd_setup(args) -> int:
     url = input(f"웹 앱 URL (…/exec로 끝남){keep}: ").strip() or old.get("url", "")
     if not re.fullmatch(r"https://script\.google\.com/[\w./-]+/exec", url):
         raise SyncError("https://script.google.com/ 으로 시작하고 /exec로 끝나는 주소를 넣어 주세요.")
-    conf = {"url": url, "key": getpass.getpass(f"iMac용 접속 키 (입력해도 화면에 안 보임){keep}: ").strip() or old.get("key", ""), "accounts": [], **({"delisted": old["delisted"]} if old.get("delisted") else {})}
+    conf = {"url": url, "key": getpass.getpass(f"iMac용 접속 키 (입력해도 화면에 안 보임){keep}: ").strip() or old.get("key", ""), "accounts": []}
+    conf = {**old, **conf}                     # 펀드, 상장폐지, 기다리는 계좌 같은 나머지 설정은 그대로 둔다
     send(conf, {"action": "ping"})
     print("구글 시트에 연결했습니다.\n")
     accounts = [a for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or []) if str(a.get("acct_type")).strip() in ("01", "02")]
@@ -845,44 +851,146 @@ def cmd_check(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 증권사마다 읽는 방법
+
+def read_namu(a: dict, conf: dict, home: Path, today: date) -> tuple[dict, bool]:
+    """나무증권 계좌 하나. (시트에 보낼 것, 다 읽었는지)"""
+    item, notes, ok = {"name": a["name"]}, [], True
+    first = date.fromisoformat(a["since"])
+    again = a.get("done") and a.get("version") == READ_VERSION
+    # 파일로 넣던 계좌를 이어받았으면 그 전 기간은 다시 읽지 않는다
+    start = max(first, date.fromisoformat(a["done"]) - timedelta(days=OVERLAP_DAYS)) if again else first
+    try:
+        trades, reached, note, unread = fetch_trades(a["no"], start, today)
+        overseas = sum("cur" in t for t in trades)
+        a["overseas"] = bool(overseas or a.get("overseas"))
+        if any(t.get("split") for t in trades) and start > first:      # 그 전 거래도 고쳐야 하므로 처음부터 다시 읽는다
+            trades, reached, note, unread = fetch_trades(a["no"], first, today)
+        trades = to_won(settle_moves(trades), home)
+        item |= {"trades": trades, "from": reached.isoformat(), "to": today.isoformat()}
+        if note:
+            notes.append(note)
+        if unread:
+            notes.append(f"환율을 모르는 통화의 거래 {unread}건은 뺐습니다")
+        unknown = sum(t["type"] == "기타" for t in trades)
+        print(f"{a['name']}: 거래 {len(trades)}건 ({reached} ~ {today})" + (f", 해외 {overseas}건 포함" if overseas else "") + (f", 종류를 모르는 것 {unknown}건" if unknown else ""))
+    except (NhplugError, SyncError) as e:
+        ok = False
+        notes.append(f"거래내역 조회 실패: {e}")
+    try:
+        info: dict = {}
+        item["holdings"], item["cash"], note = fetch_assets(a["no"], bool(a.get("overseas")), info)
+        if note:
+            notes.append(note)
+        if gone := delisted(item["holdings"], conf.get("delisted", [])):
+            print(f"{a['name']}: 상장폐지로 0원 처리한 종목 {gone}개")
+        print(f"{a['name']}: 가진 종목 {sum(h['qty'] > 0 for h in item['holdings'])}개" + (", 빌린 돈 있음" if any(h["qty"] < 0 for h in item["holdings"]) else "")
+              + (f", 순자산은 {net_gap(item['holdings'], item['cash'], info['net'], info['fx'])}" if info.get("net") else ""))
+    except (NhplugError, SyncError) as e:
+        ok = False
+        notes.append(f"잔고 조회 실패: {e}")
+    item["note"] = " / ".join(notes)[:300].replace(a["no"], "****")
+    if item["note"]:
+        print(f"{a['name']}: {item['note']}")
+    return item, ok
+
+
+def checked(got: dict, a: dict, today: date) -> dict:
+    """다른 증권사의 읽기 파일이 돌려준 것을 시트에 보내도 되는지 본다. 잘못된 것이 하나라도 있으면 아무것도 보내지 않는다."""
+    item = {"name": a["name"], "note": str(got.get("note") or "")[:300].replace(a["no"], "****")}
+    if "trades" in got:
+        since, kinds = max(a["since"], str(got["from"])), ("매수", "매도", "배당", "이자", "입금", "출금", "입고", "출고", "기타")
+        item |= {"trades": [], "from": since, "to": today.isoformat()}
+        for t in got["trades"]:
+            date.fromisoformat(t["date"])
+            row = {k: str(t.get(k) or "").strip() for k in ("date", "type", "code", "name")} | {k: tidy(float(t.get(k) or 0)) for k in ("qty", "price", "amount", "fee", "tax")}
+            if row["type"] not in kinds or row["type"] in ("매수", "매도") and not (row["qty"] > 0 and (row["code"] or row["name"])) or a["no"] in row["name"]:
+                raise SyncError(f"{row['date']} 거래의 모양이 맞지 않습니다")
+            if since <= row["date"] <= item["to"]:
+                item["trades"].append(row)
+    if "holdings" in got:
+        item["cash"] = tidy(float(got["cash"]))
+        item["holdings"] = [{"code": code_of(h.get("code")), "name": str(h["name"]).strip(), **{k: tidy(float(h.get(k) or 0)) for k in ("qty", "avg", "manual")}} for h in got["holdings"]]
+        if any(not h["name"] or h["qty"] <= 0 and h["name"] != DEBT for h in item["holdings"]):
+            raise SyncError("가진 종목의 모양이 맞지 않습니다")
+    return item
+
+
+def read_account(a: dict, conf: dict, home: Path, today: date) -> tuple[dict, bool]:
+    """계좌의 "broker"에 맞는 방법으로 읽는다. 적지 않았으면 나무증권이고, "mirae"면 옆에 둔 broker_mirae.py의 read를 부른다.
+    한 증권사가 안 되어도 다른 계좌는 그대로 보낸다."""
+    broker = a.get("broker", "namu")
+    if broker == "namu":
+        return read_namu(a, conf, home, today)
+    try:
+        if not re.fullmatch(r"[a-z]{2,20}", broker):
+            raise SyncError("증권사 이름이 맞지 않습니다")
+        item = checked(importlib.import_module(f"broker_{broker}").read(a, home, today), a, today)
+        print(f"{a['name']}: 거래 {len(item.get('trades', []))}건, 가진 종목 {len(item.get('holdings', []))}개" + (f", {item['note']}" if item["note"] else ""))
+        return item, True
+    except Exception as e:                     # 새로 붙인 증권사의 잘못이 나머지 계좌를 막지 않게 한다
+        note = f"조회 실패: {type(e).__name__}: {e}".replace(a["no"], "****")[:300]
+        print(f"{a['name']}: {note}")
+        return {"name": a["name"], "note": note}, False
+
+
+def unlinked(conf: dict) -> list[str]:
+    """API 계좌 목록에는 있는데 아직 앱에 잇지 않은 내 계좌. 안 쓰는 계좌는 note.json의 "skip"에 가운데 두 자리로 적어 둔다."""
+    mine = {a["no"] for a in conf["accounts"]}
+    return [no for p in ask("/n2/acctinfo", {}) for a in (p.get("Output_0") or []) if str(a.get("acct_type")).strip() in ("01", "02")
+            and (no := str(a["acct_no"]).strip()) not in mine and no[3:5] not in conf.get("skip", [])]
+
+
+def sources(conf: dict) -> dict:
+    """앱의 "자료가 들어오는 길"에 보일 것. 계좌번호는 넣지 않는다. later는 {계좌 이름: 증권사 이름}으로, API가 열리면 이을 계좌다."""
+    found = None
+    try:
+        found = unlinked(conf)
+        if fresh := [no for no in found if no not in conf.get("seen", [])]:
+            print(f"증권사 API에 새 계좌 {len(fresh)}개가 보입니다 ({', '.join(masked(no) for no in fresh)}). 이제 자동으로 이을 수 있습니다.")
+        conf["seen"] = found
+    except (NhplugError, SyncError) as e:
+        print(f"새 계좌가 열렸는지 확인하지 못했습니다: {type(e).__name__}")
+    names = {a["name"] for a in conf["accounts"]}
+    return {"at": f"{datetime.now():%Y-%m-%d %H:%M}", "found": None if found is None else len(found), "later": {k: v for k, v in conf.get("later", {}).items() if k not in names}}
+
+
+def cmd_link(args) -> int:
+    conf, today = load_conf(args.home), date.today()
+    found = unlinked(conf)
+    if not args.words:
+        print(f"아직 잇지 않은 계좌 {len(found)}개" + (f", 기다리는 계좌: {', '.join(conf.get('later', {}))}" if conf.get("later") else ""))
+        for i, no in enumerate(found, 1):
+            try:
+                held, _, _ = fetch_assets(no)
+                hint = ", ".join(h["name"] for h in held if h["qty"] > 0) or "가진 종목 없음"
+            except (NhplugError, SyncError) as e:
+                hint = f"잔고를 읽지 못함: {e}".replace(no, "****")
+            print(f"  {i}. {masked(no)} ({hint})")
+        return 0
+    if len(args.words) != 3 or not args.words[0].isdigit() or not 1 <= int(args.words[0]) <= len(found):
+        raise SyncError("순서, 앱의 계좌 이름, 파일로 넣은 마지막 날짜를 적어 주세요. 예: link 1 연금저축1 2027-06-30")
+    no, name, last = found[int(args.words[0]) - 1], args.words[1].strip(), date.fromisoformat(args.words[2])
+    if re.search(r"\d{5,}", name) or any(a["name"] == name for a in conf["accounts"]):
+        raise SyncError("이미 이은 이름이거나 계좌번호처럼 보입니다.")
+    if conf.get("later") and name not in conf["later"]:      # 이름이 한 글자라도 다르면 앱에 계좌가 하나 더 생긴다
+        raise SyncError(f"기다리는 계좌에 없는 이름입니다: {', '.join(conf['later'])}")
+    if last > today:
+        raise SyncError("날짜가 오늘보다 뒤입니다.")
+    fetch_assets(no)                            # 잔고가 읽히지 않으면 여기서 멈추고 아무것도 바꾸지 않는다
+    ask(TRADES, trade_body(no, today - timedelta(days=30), today))
+    conf["accounts"].append({"no": no, "name": name, "since": (last + timedelta(days=1)).isoformat()})
+    conf.get("later", {}).pop(name, None)
+    save_conf(args.home, conf)
+    print(f"{masked(no)} 계좌를 '{name}'에 이었습니다. {last}까지는 앱에 있는 기록을 두고, 그 뒤부터 자동으로 읽습니다.")
+    return 0
+
+
 def cmd_run(args) -> int:
     conf, today, accounts, failed = load_conf(args.home), date.today(), [], False
     for a in conf["accounts"]:
-        item, notes = {"name": a["name"]}, []
-        again = a.get("done") and a.get("version") == READ_VERSION
-        start = date.fromisoformat(a["done"]) - timedelta(days=OVERLAP_DAYS) if again else date.fromisoformat(a["since"])
-        try:
-            trades, reached, note, unread = fetch_trades(a["no"], start, today)
-            overseas = sum("cur" in t for t in trades)
-            a["overseas"] = bool(overseas or a.get("overseas"))
-            if any(t.get("split") for t in trades) and start > date.fromisoformat(a["since"]):      # 그 전 거래도 고쳐야 하므로 처음부터 다시 읽는다
-                trades, reached, note, unread = fetch_trades(a["no"], date.fromisoformat(a["since"]), today)
-            trades = to_won(settle_moves(trades), args.home)
-            item |= {"trades": trades, "from": reached.isoformat(), "to": today.isoformat()}
-            if note:
-                notes.append(note)
-            if unread:
-                notes.append(f"환율을 모르는 통화의 거래 {unread}건은 뺐습니다")
-            unknown = sum(t["type"] == "기타" for t in trades)
-            print(f"{a['name']}: 거래 {len(trades)}건 ({reached} ~ {today})" + (f", 해외 {overseas}건 포함" if overseas else "") + (f", 종류를 모르는 것 {unknown}건" if unknown else ""))
-        except (NhplugError, SyncError) as e:
-            failed = True
-            notes.append(f"거래내역 조회 실패: {e}")
-        try:
-            info: dict = {}
-            item["holdings"], item["cash"], note = fetch_assets(a["no"], bool(a.get("overseas")), info)
-            if note:
-                notes.append(note)
-            if gone := delisted(item["holdings"], conf.get("delisted", [])):
-                print(f"{a['name']}: 상장폐지로 0원 처리한 종목 {gone}개")
-            print(f"{a['name']}: 가진 종목 {sum(h['qty'] > 0 for h in item['holdings'])}개" + (", 빌린 돈 있음" if any(h["qty"] < 0 for h in item["holdings"]) else "")
-                  + (f", 순자산은 {net_gap(item['holdings'], item['cash'], info['net'], info['fx'])}" if info.get("net") else ""))
-        except (NhplugError, SyncError) as e:
-            failed = True
-            notes.append(f"잔고 조회 실패: {e}")
-        item["note"] = " / ".join(notes)[:300].replace(a["no"], "****")
-        if item["note"]:
-            print(f"{a['name']}: {item['note']}")
+        item, ok = read_account(a, conf, args.home, today)
+        failed = failed or not ok
         accounts.append(item)
     try:
         paper = read_paper(args.home)
@@ -891,6 +999,8 @@ def cmd_run(args) -> int:
         print(f"모의투자 결과를 읽지 못했습니다: {type(e).__name__}: {e}")
     if paper and isinstance(conf.get("start"), dict):    # 주인이나 쓰임이 바뀐 계좌를 새로 시작한 날. {계좌 이름: {"from": 날짜, "skip": [[날짜, 구분]], "label": 옛 거래의 이름}}
         paper = {**paper, "start": conf["start"]}
+    if paper:
+        paper = {**paper, "sources": sources(conf)}
     if paper and isinstance(conf.get("funds"), dict):    # 구글에 시세가 없는 펀드. {앱의 종목 이름: 펀드 코드}
         paper = {**paper, "nav": fund_prices(conf["funds"])}
     if paper and (past := read_past(args.home, conf, today)):    # 모의투자 결과와 같은 칸에 넣어 시트 스크립트를 바꾸지 않아도 되게 한다
@@ -937,12 +1047,12 @@ def cmd_auto_off(_args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="거래와 잔고를 내 구글 시트에 적기 (조회 전용)")
     p.add_argument("--home", type=Path, default=HOME)
-    p.add_argument("command", choices=["setup", "run", "name", "add", "check", "auto-on", "auto-off"])
-    p.add_argument("words", nargs="*", help="name에만 쓴다: 가운데 두 자리와 이름")
+    p.add_argument("command", choices=["setup", "run", "name", "add", "link", "check", "auto-on", "auto-off"])
+    p.add_argument("words", nargs="*", help="name: 가운데 두 자리와 이름. link: 순서, 이름, 날짜")
     args = p.parse_args(argv)
     load_env()
     try:
-        return {"setup": cmd_setup, "run": cmd_run, "name": cmd_name, "add": cmd_add, "check": cmd_check, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
+        return {"setup": cmd_setup, "run": cmd_run, "name": cmd_name, "add": cmd_add, "link": cmd_link, "check": cmd_check, "auto-on": cmd_auto_on, "auto-off": cmd_auto_off}[args.command](args)
     except (SyncError, NhplugError, ValueError) as e:
         print(f"실패: {e}")
         return 1

@@ -346,3 +346,70 @@ def test_fund_prices(monkeypatch):
     assert n.fund_prices({"미국 주식": "US:SPY"}) == {"미국 주식": [26000.0, "2026-12-02"]}
     monkeypatch.setattr(n, "latest_rates", lambda curs: {})
     assert n.fund_prices({"미국 주식": "US:SPY"}) == {}
+
+
+def test_new_account_is_noticed_and_linked(monkeypatch, tmp_path, capsys):
+    a, b, old, skip = "20902987654", "20903987654", "20901987654", "20908987654"
+    n.save_conf(tmp_path, {"url": "u", "key": "k", "skip": ["08"], "later": {"연금저축1": "나무증권", "IRP": "나무증권"}, "accounts": [{"no": old, "name": "일반계좌", "since": "2020-01-01"}]})
+    asked, sent = [], []
+
+    def fake(path, body, **k):
+        if path == "/n2/acctinfo":
+            return {"Output_0": [{"acct_no": x, "acct_type": "01"} for x in (old, skip, a, b)]}, meta()
+        if path == n.TRADES:
+            asked.append((body["act_no"], body["iqr_sta_dt"]))
+            return {"Output_0": []}, meta()
+        return {"Output_0": {"nas_amt": 1}, "Output_1": [{"iem_cd": "446720", "iem_nm": "SOL 미국배당다우존스", "itg_bnc_qty": 3, "byn_amt": 3, "eal_amt": 3}]}, meta()
+    monkeypatch.setattr(n, "call", fake)
+    monkeypatch.setattr(n, "read_paper", lambda *_: {"books": []})
+    monkeypatch.setattr(n, "read_past", lambda *_: {})
+    monkeypatch.setattr(n, "send", lambda conf, body: sent.append(body) or {"ok": True})
+    run = lambda *w: n.main(["--home", str(tmp_path), *w])
+    assert run("run") == 0 and "새 계좌 2개가 보입니다" in capsys.readouterr().out
+    assert run("run") == 0 and "새 계좌" not in capsys.readouterr().out                       # 한 번만 알린다
+    assert sent[-1]["paper"]["sources"]["found"] == 2 and set(sent[-1]["paper"]["sources"]["later"]) == {"연금저축1", "IRP"}
+    assert run("link") == 0
+    out = capsys.readouterr().out
+    assert "1. ***-02-****** (SOL 미국배당다우존스)" in out and "987654" not in out
+    day = n.date.today() - n.timedelta(days=3)
+    assert run("link", "1", "연금저축 1", str(day)) == 1 and run("link", "3", "IRP", str(day)) == 1 and run("link", "1", "연금저축1", "2999-01-01") == 1
+    assert run("link", "1", "연금저축1", str(day)) == 0
+    asked.clear()
+    assert run("run") == 0 and run("run") == 0                                              # 두 번째에도 이어받은 날 앞은 읽지 않는다
+    assert {s for no, s in asked if no == a} == {(day + n.timedelta(days=1)).strftime("%Y%m%d")}
+    assert sent[-1]["paper"]["sources"]["found"] == 1 and list(sent[-1]["paper"]["sources"]["later"]) == ["IRP"]
+    assert "98765" not in json.dumps(sent, ensure_ascii=False)
+
+
+def test_other_broker_is_checked_and_isolated(monkeypatch, tmp_path):
+    today, a = date(2027, 7, 1), {"no": "12345678901", "name": "하은 ISA", "since": "2027-06-20", "broker": "fake"}
+    buy = {"date": "2027-06-25", "type": "매수", "code": "360750", "name": "TIGER 미국S&P500", "qty": 2, "price": 100, "amount": 200}
+    good = {"trades": [buy, {**buy, "date": "2027-06-01"}], "from": "2027-06-01", "holdings": [{"code": "360750", "name": "TIGER 미국S&P500", "qty": 2, "avg": 100, "manual": 110}], "cash": 5}
+    monkeypatch.setitem(sys.modules, "broker_fake", SimpleNamespace(read=lambda a, home, today: got))
+    got = good
+    item, ok = n.read_account(a, {}, tmp_path, today)
+    assert ok and len(item["trades"]) == 1 and (item["from"], item["cash"], item["holdings"][0]["manual"]) == ("2027-06-20", 5, 110)
+    for bad in ({**good, "trades": [{**buy, "type": "BUY"}]}, {**good, "trades": [{**buy, "qty": 0}]}, {**good, "holdings": [{"name": "", "qty": 1}]}, {**good, "trades": [{**buy, "name": a["no"]}]}, {"trades": [buy]}):
+        got = bad
+        item, ok = n.read_account(a, {}, tmp_path, today)
+        assert not ok and "trades" not in item and "holdings" not in item and a["no"] not in item["note"]
+    assert not n.read_account({**a, "broker": "mirae"}, {}, tmp_path, today)[1]               # 아직 없는 증권사
+
+
+def test_past_from_files_is_kept_after_linking(monkeypatch, tmp_path):
+    (tmp_path / "past_more.json").write_text(json.dumps({"IRP": [["270131", 7]]}))
+    monkeypatch.setattr(n, "estimate", lambda a, today: [["270131", 1]])
+    conf = {"accounts": [{"no": "1", "name": "IRP", "since": "2027-02-01"}, {"no": "2", "name": "일반", "since": "2020-01-01"}, {"no": "3", "name": "하은", "since": "2020-01-01", "broker": "mirae"}]}
+    assert n.read_past(tmp_path, conf, date(2027, 3, 1)) == {"IRP": [["270131", 7]], "일반": [["270131", 1]]}
+
+
+def test_setup_again_keeps_other_settings(monkeypatch, tmp_path):
+    n.save_conf(tmp_path, {"url": "https://script.google.com/macros/s/a/exec", "key": "k", "accounts": [], "funds": {"가": "K"}, "later": {"IRP": "나무증권"}})
+    monkeypatch.setattr(n, "call", lambda *a, **k: ({"Output_0": []}, meta()))
+    monkeypatch.setattr(n, "send", lambda *a: {"ok": True})
+    monkeypatch.setattr(n, "cmd_run", lambda a: 0)
+    monkeypatch.setattr(n.getpass, "getpass", lambda *_: "")
+    monkeypatch.setattr("builtins.input", lambda *_: "")
+    assert n.cmd_setup(SimpleNamespace(home=tmp_path)) == 0
+    conf = json.loads((tmp_path / "note.json").read_text())
+    assert conf["funds"] == {"가": "K"} and conf["later"] == {"IRP": "나무증권"}

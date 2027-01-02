@@ -98,11 +98,11 @@
   const ownerBy = (name, type) => (/아내/.test(name) ? '아내' : /공동|부부|추가저축|금현물|퇴직연금/.test(name) || ['연금저축', ...LIMITED].includes(type) ? '공동' : '나');
   function habit(a) {
     const k = a.kind || '', m = /매달 (?:\d+일 )?(\d+)원/.exec(k), type = k.split(',')[0].trim();
-    return { owner: /소유 (나|아내|공동)/.exec(k)?.[1] || /주인 (아내|공동)/.exec(k)?.[1] || ownerBy(a.name, type), type: /퇴직연금/.test(a.name) && !LIMITED.includes(type) ? '퇴직연금' : KINDS.includes(type) ? type : '일반', amount: m ? +m[1] : 0, paid: +(/원금 (\d+)원/.exec(k)?.[1] || 0), paidAt: /원금 \d+원 (\d{4}-\d\d-\d\d)/.exec(k)?.[1] || '', safe: (/안전 (.*)$/.exec(k)?.[1] || '').split('|').filter(Boolean) };
+    return { owner: /소유 (나|아내|공동)/.exec(k)?.[1] || /주인 (아내|공동)/.exec(k)?.[1] || ownerBy(a.name, type), type: /퇴직연금/.test(a.name) && !LIMITED.includes(type) ? '퇴직연금' : KINDS.includes(type) ? type : '일반', amount: m ? +m[1] : 0, paid: +(/원금 (\d+)원/.exec(k)?.[1] || 0), paidAt: /원금 \d+원 (\d{4}-\d\d-\d\d)/.exec(k)?.[1] || '', seen: /파일 (\d{4}-\d\d-\d\d)/.exec(k)?.[1] || '', safe: (/안전 (.*)$/.exec(k)?.[1] || '').split('|').filter(Boolean) };
   }
   // 퇴직연금은 표시해 둔 안전자산이 없으면 이름으로 본다
   const isSafe = (m, h) => (m.type === '퇴직연금' && !m.safe.length ? SAFE.test(h.name || '') : m.safe.includes(h.code || h.name));
-  const habitText = (h) => [h.type, h.owner ? `소유 ${h.owner}` : '', h.amount ? `매달 ${h.amount}원` : '', h.paid > 0 && h.paidAt ? `원금 ${h.paid}원 ${h.paidAt}` : '', LIMITED.includes(h.type) && h.safe.length ? `안전 ${h.safe.join('|')}` : ''].filter(Boolean).join(', ');
+  const habitText = (h) => [h.type, h.owner ? `소유 ${h.owner}` : '', h.amount ? `매달 ${h.amount}원` : '', h.paid > 0 && h.paidAt ? `원금 ${h.paid}원 ${h.paidAt}` : '', h.seen ? `파일 ${h.seen}` : '', LIMITED.includes(h.type) && h.safe.length ? `안전 ${h.safe.join('|')}` : ''].filter(Boolean).join(', ');
   // 계산하기를 누른 계좌만 결과를 보여 준다. 금액 칸에는 마지막으로 적은 입금액을 미리 채운다
   function buying(a) {
     const c = view.calc[a.name]; if (!c) return null;
@@ -505,6 +505,10 @@
       if (!a.autoAt && (h.amount || puts.some((t) => t.date.slice(0, 7) < month && Date.parse(today()) - Date.parse(t.date) < 70 * 864e5))) out.push([(put > 0 && put >= h.amount) || (!put && +today().slice(8) <= due), `${a.name} ${when} 납입`, put ? `${won(put)} 넣음` : +today().slice(8) <= due ? `보통 ${due}일쯤 넣습니다` : '아직 적은 입금이 없습니다', 'pension', '살 수량 보기']);
       if (targets(a.name)) { const { r } = plan(a), off = r.rows.filter((i) => i.over || i.under); out.push([!r.errors.length && !off.length, `${a.name} 비중`, r.errors.length ? r.errors.join(' ') : off.length ? off.map((i) => `${i.name} ${(i.weight * 100).toFixed(0)}% (목표 ${+(i.target * 100).toFixed(1)}%)`).join(', ') : '모두 정한 범위 안에 있습니다', 'pension', '자세히']); }
     }
+    const ways = picked().map((a) => [a.name, wayOf(a)]), old = ways.filter(([, w]) => w.due), twice = doubled(), open_ = data.paper?.sources?.found;
+    if (open_) out.push([false, `증권사 API에 새 계좌 ${open_}개가 열렸습니다`, 'iMac에서 이으면 거래와 잔고가 저절로 들어옵니다', 'accounts', '이을 날짜 보기']);
+    if (old.length) out.push([false, '거래내역 파일을 넣을 때입니다', old.map(([n, w]) => `${n} (${+w.at.slice(5, 7)}월 ${+w.at.slice(8)}일까지 있음)`).join(', '), 'journal', '파일 넣기']);
+    if (twice.length) out.push([false, `두 번 적힌 거래 ${twice.length}건`, 'iMac이 읽은 거래와 전에 적은 거래가 겹칩니다', 'accounts', '정리하기']);
     for (const m of matched(picked())) if (m.state === 'check') out.push([false, `${m.name} 원금이 가계부와 다릅니다`, gapText(m), 'accounts', '견주어 보기']);
     out.sort((x, y) => x[0] - y[0]);
     return out.length ? `<ul class="todo">${out.map(([ok, t, s, to, go]) => `<li class="${ok ? '' : 'look'}">${icon(ok ? 'ok' : 'look')}<div><b>${esc(t)}</b><br><small>${esc(s)}</small></div><a href="#${to}">${go}</a></li>`).join('')}</ul>` : '<p class="soft">지금은 확인할 것이 없습니다.</p>';
@@ -567,7 +571,7 @@
   }
 
   /* ---------- 계좌 ---------- */
-  const origin = (a) => (a.autoAt ? `iMac이 읽음 ${esc(a.autoAt.slice(5).replace('-', '/'))}` : '직접 적는 계좌') + (a.autoNote ? `<br>iMac 알림: ${esc(a.autoNote)}` : '');
+  const origin = (a) => (a.autoAt ? `iMac이 읽음 ${esc(a.autoAt.slice(5).replace('-', '/'))}` : wayOf(a).way === 'file' ? '거래내역 파일' : '직접 적는 계좌') + (a.autoNote ? `<br>iMac 알림: ${esc(a.autoNote)}` : '');
   function accounts() {
     const one = view.account && data.accounts.find((a) => a.name === view.account);
     if (one) return accountPage(one);
@@ -579,7 +583,21 @@
       <section><div class="bar"><h2>계좌별로 보기</h2>${make}</div>
       ${pc.matches ? table(['계좌', '주인', '종류', '#순자산', '#비중', '#' + dayWord(), '#원금', '#원금 대비 손익', '#수익률', '자료'], es.map(([x, e]) => [[`<button class="text" ${go(x.a)}>${esc(x.a.name)}</button>`, habit(x.a).owner, esc(habit(x.a).type), `<b>${won(x.total)}</b>`, total > 0 ? (x.total / total * 100).toFixed(1) + '%' : '', [daily(x.today), tone(x.today)], e ? won(e.put) : `<button class="text add" data-do="editPaid" data-name="${esc(x.a.name)}">원금 적기</button>`, e && !e.missing ? [sign(e.gain), tone(e.gain)] : '', e && !e.missing && e.rate !== null ? [pct(e.rate), tone(e.gain)] : '', [origin(x.a), 'note']], go(x.a)]))
         : `<ul class="list">${es.map(([x, e]) => `<li><button class="item" ${go(x.a)}><b>${esc(x.a.name)}</b><b class="num">${won(x.total)}</b><small class="num">${habit(x.a).owner}, ${e ? `원금 ${won(e.put)}` : '원금 적지 않음'}${x.today === null ? '' : `<br>${dayWord(true)} <span class="${tone(x.today)}">${sign(x.today)}</span>`}</small><small class="num ${e && !e.missing ? tone(e.gain) : ''}">${e && !e.missing ? `${sign(e.gain)}${e.rate === null ? '' : `<br>${pct(e.rate)}`}` : ''}</small></button></li>`).join('')}</ul>`}
-      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([x, e]) => e?.auto && !startOf(x.a.name)))}${es.filter(([x, e]) => e?.auto && startOf(x.a.name)).map(([x]) => ` ${esc(x.a.name)}: ${dot(startOf(x.a.name).from)}부터 넣고 뺀 돈만 셉니다.`).join('')}</p></section>${matchCard()}${savingCard()}`;
+      <p class="small" style="margin-top:12px">계좌를 누르면 가진 종목, 순자산 그래프, 최근 거래가 나옵니다.${((l) => (l.length ? ` ${l.map(([x]) => esc(x.a.name)).join(', ')}의 원금은 첫 기록 날의 금액에 그 뒤 넣고 찾은 돈을 더하고 뺀 것입니다.` : ''))(es.filter(([x, e]) => e?.auto && !startOf(x.a.name)))}${es.filter(([x, e]) => e?.auto && startOf(x.a.name)).map(([x]) => ` ${esc(x.a.name)}: ${dot(startOf(x.a.name).from)}부터 넣고 뺀 돈만 셉니다.`).join('')}</p></section>${twiceCard()}${wayCard()}${matchCard()}${savingCard()}`;
+  }
+  /* 계좌마다 자료가 들어오는 길 */
+  const wayOf = (a) => Sources.state(a, data.trades, { seen: habit(a).seen, later: data.paper?.sources?.later, steady: habit(a).type === '퇴직연금', today: today() });
+  const doubled = () => { const names = new Set(picked().map((a) => a.name)); return Sources.doubled(data.accounts, data.trades).filter(([t]) => names.has(t.account)); };
+  function wayCard() {
+    const l = picked().map((a) => [a, wayOf(a)]).sort((x, y) => ['hand', 'file', 'auto'].indexOf(y[1].way) - ['hand', 'file', 'auto'].indexOf(x[1].way)), opened = data.paper?.sources?.found;
+    const how = { auto: 'iMac이 날마다 읽음', file: '거래내역 파일', hand: '직접 적기' };
+    const next = (w) => (w.way === 'auto' ? esc(w.bad || '할 일 없음') : w.due ? '<b>새 파일을 넣을 때입니다</b>' : w.later ? (opened && w.later === '나무증권' ? `이을 수 있음, 파일은 ${w.last ? dot(w.last) : '없음'}까지` : `${esc(w.later)} API가 열리면 자동`) : w.way === 'file' ? '파일로 이어 넣기' : '바뀔 때마다 적기');
+    return `<section><div class="bar"><h2>자료가 들어오는 길</h2><button data-do="import">거래내역 넣기</button></div>${pc.matches ? table(['계좌', '방법', '마지막 자료', '다음'], l.map(([a, w]) => [[esc(a.name), how[w.way], w.at ? dot(w.at) : '-', [next(w), 'note']]]))
+      : `<ul class="rows">${l.map(([a, w]) => `<li><b>${esc(a.name)}</b><span class="num">${w.at ? dot(w.at) : '-'}</span><small>${how[w.way]}, ${next(w)}</small></li>`).join('')}</ul>`}</section>`;
+  }
+  function twiceCard() {
+    const l = doubled(); if (!l.length) return '';
+    return `<section><div class="bar"><h2>두 번 적힌 거래 ${l.length}건</h2><button data-do="tidyTwice">겹친 것 빼기</button></div><p class="soft">iMac이 읽은 거래만 남기고, 적어 둔 메모는 옮깁니다.</p><ul class="rows">${l.slice(0, 30).map(([t, x]) => `<li><b>${esc(t.account)} ${esc(t.type)} ${esc(t.name || t.code)}</b><span class="num">${t.qty ? cnt(t.qty) + '주' : won(L.gross(t))}</span><small>${t.source === '직접' ? '직접 적음' : '파일'} ${dot(t.date)}, iMac ${dot(x.date)}</small></li>`).join('')}</ul><p class="msg" role="status"></p></section>`;
   }
   function matchCard() {
     const l = matched(picked()); if (!l.length) return '';
@@ -798,7 +816,7 @@
     }).filter((h) => h.code || h.name).concat(data.holdings.filter((h) => old && h.account === old && h.qty < 0).map((h) => ({ ...h, account: name })));
     const sum = rows.reduce((s, h) => s + (h.target || 0), 0);
     if (sum && Math.abs(sum - 100) > 0.01) throw new Error(`목표 비중의 합이 ${+sum.toFixed(2)}%입니다. 100%가 되게 고쳐 주세요.`);
-    const next0 = { type: f.get('type'), owner: f.get('owner'), amount: habit(data.accounts.find((a) => a.name === old) || {}).amount, ...readPaid(f), safe: $$('[data-row]', form).filter((el) => $('[data-safe]', el).checked).map((el) => I.code($('[name=code]', el).value) || $('[name=name]', el).value.trim()).filter(Boolean) };
+    const next0 = { type: f.get('type'), owner: f.get('owner'), amount: habit(data.accounts.find((a) => a.name === old) || {}).amount, seen: habit(data.accounts.find((a) => a.name === old) || {}).seen, ...readPaid(f), safe: $$('[data-row]', form).filter((el) => $('[data-safe]', el).checked).map((el) => I.code($('[name=code]', el).value) || $('[name=name]', el).value.trim()).filter(Boolean) };
     const risky = rows.reduce((s, h) => s + (next0.safe.includes(h.code || h.name) ? 0 : h.target || 0), 0);
     if (LIMITED.includes(next0.type) && risky > 70.01) throw new Error(`이 계좌는 위험자산을 70%까지만 살 수 있는데 목표가 ${+risky.toFixed(2)}%입니다. 목표를 낮추거나, 안전자산인 종목에 표시해 주세요.`);
     const base = data.accounts.find((a) => a.name === old) || { kind: '', autoFrom: '', autoAt: '', autoNote: '' }, next = { ...base, name, kind: habitText(next0), cash: read(f, 'cash') || 0, band: read(f, 'band') ?? 5 };
@@ -950,30 +968,43 @@
   /* ---------- 거래내역 넣기 ---------- */
   function importStart() {
     if (!data.accounts.length) { editAccount(''); $('.msg', dialog).textContent = '거래를 넣을 계좌를 먼저 만들어 주세요.'; return; }
-    open(`<form data-form="importRead"><h2>거래내역 넣기</h2><label>어느 계좌의 거래인가요? (파일에 계좌 칸이 있으면 그것을 따릅니다)<select name="account">${data.accounts.map((a) => `<option>${esc(a.name)}</option>`).join('')}</select></label>
-      <div class="row"></div><label>증권사에서 받은 파일 (엑셀, CSV, 여러 개 가능)<input type="file" name="file" multiple accept=".xlsx,.xls,.csv,.txt"></label>
+    open(`<form data-form="importRead"><h2>거래내역 넣기</h2><label>어느 계좌의 거래인가요? (파일에 계좌 칸이 있으면 그것을 따릅니다)<select name="account"><option value="">파일을 보고 알아서 찾기</option>${data.accounts.map((a) => `<option>${esc(a.name)}</option>`).join('')}</select></label>
+      <div class="row"></div><label>증권사에서 받은 파일 (엑셀, CSV, 여러 계좌를 한꺼번에 골라도 됩니다)<input type="file" name="file" multiple accept=".xlsx,.xls,.csv,.txt"></label>
       <div class="row"></div><label>또는 표를 복사해 붙여넣기<textarea name="text" placeholder="거래일자, 구분, 종목명 같은 머리글 줄까지 함께 붙여넣어 주세요"></textarea></label>
       <p class="small">파일은 이 기기 안에서만 읽습니다. 계좌번호와 입출금 상대 이름은 저장하지 않습니다.</p>${foot('읽기')}</form>`);
   }
   const script = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('엑셀을 읽는 도구를 받지 못했습니다. 인터넷 연결을 확인해 주세요.')); document.head.append(s); });
   async function importRead(form) {
     const f = new FormData(form), files = f.getAll('file').filter((x) => x.size), text = f.get('text');
-    let got;
+    const list = [], name = f.get('account');
     if (files.length) {
       if (files.some((x) => x.size > 20e6)) throw new Error('파일이 너무 큽니다. 기간을 나누어 받아 주세요.');
       if (!window.XLSX) await script('vendor/xlsx.full.min.js');
-      const list = [];
-      try { for (const x of files) list.push(I.fromFile(window.XLSX, new Uint8Array(await x.arrayBuffer()), x.name)); }
-      catch (e) { throw new Error(/password|encrypt/i.test(e.message) ? '암호가 걸린 파일입니다. 엑셀에서 암호를 풀고 저장한 뒤 넣어 주세요.' : '이 파일을 읽지 못했습니다. 엑셀에서 열어 .xlsx로 다시 저장한 뒤 넣어 주세요.'); }
-      got = list.length > 1 && list.every((x) => x.found) ? I.join(list) : list.find((x) => !x.found) || list[0];
-      if (!got) throw new Error('파일마다 칸이 달라 한 번에 넣을 수 없습니다. 하나씩 넣어 주세요.');
-    } else if (text.trim()) { const table = I.fromText(text); got = { table, found: I.detect(table) }; }
+      for (const x of files) {
+        // 내려받은 날까지의 거래가 모두 들어 있다고 본다
+        try { list.push({ ...I.fromFile(window.XLSX, new Uint8Array(await x.arrayBuffer()), x.name), file: x.name, seen: new Date(Math.min(x.lastModified, Date.now()) + 9 * 3600e3).toISOString().slice(0, 10) }); }
+        catch (e) { throw new Error(`${x.name}: ${/password|encrypt/i.test(e.message) ? '암호가 걸린 파일입니다. 엑셀에서 암호를 풀고 저장한 뒤 넣어 주세요.' : '이 파일을 읽지 못했습니다. 엑셀에서 열어 .xlsx로 다시 저장한 뒤 넣어 주세요.'}`); }
+      }
+    } else if (text.trim()) { const table = I.fromText(text); list.push({ table, found: I.detect(table), file: '', seen: today() }); }
     else throw new Error('파일을 고르거나 표를 붙여넣어 주세요.');
-    if (!got.found) throw new Error('거래일자, 거래구분, 종목명 같은 머리글을 찾지 못했습니다. 주식 거래내역 파일이 맞는지 확인해 주세요.');
-    if (I.isMirae(got.found)) got.names = await loadNames();
-    const from = I.accountsIn(got.table, got.found);
-    // 계좌 칸이 있고 계좌가 여럿이면 하나씩 짝을 지어 한 번에 넣는다
-    pending = { ...got, account: f.get('account'), pairs: from.length > 1 ? new Map(from.map((x) => [x, data.accounts.find((a) => a.name.replace(/\s/g, '') === x.replace(/\s/g, ''))?.name || ''])) : null };
+    const bad = list.find((x) => !x.found);
+    if (bad) throw new Error(`${bad.file ? `${bad.file}: ` : ''}거래일자, 거래구분, 종목명 같은 머리글을 찾지 못했습니다. 주식 거래내역 파일이 맞는지 확인해 주세요.`);
+    const names = list.some((x) => I.isMirae(x.found)) ? await loadNames() : undefined, groups = new Map();
+    for (const [i, x] of list.entries()) {
+      if (I.isMirae(x.found)) x.names = names;
+      const many = I.accountsIn(x.table, x.found).length > 1;
+      x.account = name || (many ? '' : Sources.guess(I.parse(x.table, x.found, '?', x.names).trades, data.accounts, data.trades));
+      const k = x.account || `#${i}`;              // 어느 계좌인지 모르는 파일은 따로 하나씩 묻는다
+      groups.set(k, [...(groups.get(k) || []), x]);
+    }
+    const ready = [...groups.values()].map((l) => {
+      const got = l.length > 1 ? I.join(l) : l[0];
+      if (!got) throw new Error(`${l[0].account} 파일마다 칸이 달라 한 번에 넣을 수 없습니다. 하나씩 넣어 주세요.`);
+      const from = I.accountsIn(got.table, got.found);
+      // 계좌 칸이 있고 계좌가 여럿이면 하나씩 짝을 지어 한 번에 넣는다
+      return { ...got, names: l[0].names, file: l.map((x) => x.file).filter(Boolean).join(', '), seen: l.map((x) => x.seen).sort().at(-1), account: l[0].account, auto: !name, pairs: from.length > 1 ? new Map(from.map((x) => [x, data.accounts.find((a) => a.name.replace(/\s/g, '') === x.replace(/\s/g, ''))?.name || ''])) : null };
+    });
+    pending = ready.shift(); pending.queue = ready;
     importPreview();
   }
   function importPreview() {
@@ -987,22 +1018,23 @@
     const fits = [...new Set(r.trades.map((t) => t.account))].filter((n) => !data.accounts.find((a) => a.name === n)?.autoAt).map((n) => {
       const list = r.trades.filter((t) => t.account === n), old = rest.filter((t) => t.account === n), whole = L.closing(list, r.balances[n]), full = whole || L.closing([...old, ...fresh.filter((t) => t.account === n)], r.balances[n]), a = data.accounts.find((x) => x.name === n), mine = data.holdings.filter((h) => h.account === n);
       const paid = full ? full.paid : list.reduce((v, t) => v + (t.type === '입금' ? L.gross(t) : t.type === '출금' ? -L.gross(t) : 0), 0), last = list.map((t) => t.date).sort().at(-1), had = habit(a).paid;
-      // 달마다 이어 넣는 파일: 지금까지의 거래가 앱의 수량과 현금에 꼭 맞으면, 새 거래만큼 바꿔도 안전하다
-      const was = !whole && full ? L.closing(old, +a.cash || 0) : null, held = mine.filter((h) => h.qty > 0), grows = !!was && was.positions.length === held.length && was.positions.every((x) => held.some((h) => L.same(h, x) && Math.abs(h.qty - x.qty) < 1e-6));
+      // 달마다 이어 넣는 파일(처음부터 다시 받은 파일도): 지금까지의 거래가 앱의 수량과 현금에 꼭 맞으면, 새 거래만큼 바꿔도 안전하다
+      const was = full ? L.closing(old, +a.cash || 0) : null, held = mine.filter((h) => h.qty > 0), grows = !!was && was.positions.length === held.length && was.positions.every((x) => held.some((h) => L.same(h, x) && Math.abs(h.qty - x.qty) < 1e-6));
       const now = full ? [...full.positions.map((x) => [x.name, mine.find((h) => L.same(h, x))?.qty || 0, x.qty, cnt]), ...mine.filter((h) => h.qty > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => [h.name || h.code, h.qty, 0, cnt]), ['현금', +a.cash || 0, full.cash, won]].filter((x) => Math.abs(x[1] - x[2]) > 1e-6) : [];
       return { n, full, paid, last, had, now, shares: r.targets[n] || {}, risky: !grows && now.length > 0 && mine.some((h) => h.qty > 0), next: grows && had === was.paid };
     }).filter((x) => x.full || x.paid > 0);
-    Object.assign(pending, { fresh, rest, fits });
+    Object.assign(pending, { fresh, rest, fits, used: [...new Set(r.trades.map((t) => t.account))].filter((n) => !data.accounts.find((a) => a.name === n)?.autoAt) });
+    const lost = !pairs && !name, queue = pending.queue || [];
     // 같은 거래가 통째로 다른 계좌에 있으면 파일이나 계좌를 잘못 고른 것이다
     const twins = [...new Set(r.trades.map((t) => t.account))].flatMap((n) => { const list = r.trades.filter((t) => t.account === n); return list.length < 5 ? [] : data.accounts.filter((a) => a.name !== n && !L.onlyNew(data.trades.filter((t) => t.account === a.name).map((t) => ({ ...t, account: n })), list).length).map((a) => a.name); });
     const tick = (name, n, on, text) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(n)}" ${on ? 'checked' : ''}>${text}</label>`;
     const extra = `${own.length ? `<label class="check"><input type="checkbox" data-swap ${swap ? 'checked' : ''}>직접 적은 거래 가운데 파일에도 있는 ${own.length}건을 파일의 거래로 바꾸기</label><details><summary>바꿀 거래 보기</summary><p class="small">${own.map((t) => `${dot(t.date)} ${esc(t.type)} ${esc(t.name || t.code)} ${t.qty ? cnt(t.qty) + '주' : won(L.gross(t))}`).join('<br>')}</p></details>` : ''}${fits.map((x) => `<h3>${esc(x.n)}</h3>${x.full ? `${tick('fit', x.n, !x.risky, `수량, 평균 단가, 현금을 파일(${dot(x.last)}까지)에 맞추기`)}${x.now.length ? `${x.risky ? '<p class="small">앱에 적은 것과 다릅니다. 파일이 맞을 때만 표시해 주세요.</p>' : ''}<table><tr><th>앱과 다른 것</th><th class="n">지금 앱</th><th class="n">파일</th></tr>${x.now.map(([n, a, b, f]) => `<tr><td>${esc(n)}</td><td class="n">${f(a)}</td><td class="n">${f(b)}</td></tr>`).join('')}</table>` : '<p class="small">지금 앱의 수량과 현금이 파일과 같습니다.</p>'}` : ''}
       ${tick('principal', x.n, x.full && (!x.had || x.had === x.paid || x.next), `원금을 ${won(x.paid)}으로 적기${x.had && x.had !== x.paid ? ` (지금 앱은 ${won(x.had)})` : ''}`)}${x.full ? '' : '<p class="small">파일에 있는 입금의 합계입니다. 처음부터의 입금이 모두 들어 있을 때만 표시해 주세요.</p>'}`).join('')}`;
     const lines = [[r.trades.length - usable.length, '건은 iMac이 자동으로 읽는 기간이라 뺐습니다'], [s.other, '건은 넣을 계좌를 고르지 않아 뺐습니다'], [usable.length - fresh.length, '건은 이미 있어 뺐습니다'], [s.cancelled, '건은 취소나 정정이라 뺐습니다'], [s.foreign, '건은 원화가 아니라 뺐습니다'], [s.empty, '건은 수량이나 금액이 없어 뺐습니다'], [fresh.filter((t) => t.type === '기타').length, '건은 종류를 몰라 "기타"로 넣습니다'], [fresh.filter((t) => ['매수', '매도'].includes(t.type) && !(t.price > 0)).length, '건은 단가가 비어 있습니다']].filter((l) => l[0]);
-    open(`<form data-form="importSave"><h2>${fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}${pairs ? '' : `, ${esc(name)}`}</p>` : ''}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${twins.length ? `<p class="bad">이 파일의 거래가 모두 "${esc(twins[0])}" 계좌에 이미 있습니다. 파일이나 계좌를 잘못 고르지 않았는지 확인해 주세요.</p>` : ''}${r.cut && !fits.some((x) => x.full) ? '<p class="bad">파일이 중간에서 끊긴 것 같습니다. 조회 화면에서 거래를 끝까지 펼친 뒤 다시 저장해 주세요.</p>' : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
+    open(`<form data-form="importSave">${pending.file && (pending.auto || queue.length) ? `<p class="small">${esc(pending.file)}${queue.length ? `, 남은 계좌 ${queue.length}개` : ''}</p>` : ''}<h2>${lost ? '어느 계좌의 파일인지 골라 주세요' : fresh.length ? `새 거래 ${fresh.length}건을 찾았습니다` : '새로 넣을 거래가 없습니다'}</h2>${fresh.length ? `<p>${days[0].replace(/-/g, '.')} ~ ${days.at(-1).replace(/-/g, '.')}</p>` : ''}${pairs ? '' : `<label>넣을 계좌<select data-into><option value="">고르지 않음</option>${data.accounts.map((a) => `<option ${a.name === name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`}${pairs ? `<div class="grid">${[...pairs].map(([x, to]) => `<label>파일의 "${esc(x)}"<select data-pair="${esc(x)}"><option value="">넣지 않기</option>${data.accounts.map((a) => `<option ${a.name === to ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>` : ''}${twins.length ? `<p class="bad">이 파일의 거래가 모두 "${esc(twins[0])}" 계좌에 이미 있습니다. 파일이나 계좌를 잘못 고르지 않았는지 확인해 주세요.</p>` : ''}${r.cut && !fits.some((x) => x.full) ? '<p class="bad">파일이 중간에서 끊긴 것 같습니다. 조회 화면에서 거래를 끝까지 펼친 뒤 다시 저장해 주세요.</p>' : ''}${lines.length ? `<p class="small">${lines.map((l) => l[0] + l[1] + '.').join('<br>')}</p>` : ''}
       <div class="wide"><table><tr><th>날짜</th><th>구분</th><th>종목</th><th class="n">수량</th><th class="n">단가</th><th class="n">비용</th></tr>${fresh.slice(-8).reverse().map((t) => `<tr><td class="num">${t.date.slice(2).replace(/-/g, '.')}</td><td>${t.type}</td><td>${esc(t.name || t.code)}</td><td class="n">${t.qty ? cnt(t.qty) : ''}</td><td class="n">${t.qty ? cnt(Math.round(t.price)) : won(t.amount)}</td><td class="n">${cnt(Math.round(t.fee + t.tax))}</td></tr>`).join('')}</table></div>
       ${extra}<details><summary>칸이 잘못 읽혔으면 고치기</summary><div class="grid">${Object.keys(I.LABELS).map((k) => `<label>${I.LABELS[k]}<select data-map="${k}"><option value="">없음</option>${found.header.map((h, i) => (h ? `<option value="${i}" ${found.map[k]?.[0] === i ? 'selected' : ''}>${esc(h)}</option>` : '')).join('')}</select></label>`).join('')}</div></details>
-      ${fresh.length || fits.length ? foot(fresh.length ? `${fresh.length}건 넣기` : '파일에 맞추기') : '<div class="row"><button type="button" data-do="close">닫기</button></div>'}</form>`);
+      ${fresh.length || pending.used.length ? foot(fresh.length ? `${fresh.length}건 넣기` : fits.some((x) => x.now.length) ? '파일에 맞추기' : '확인한 날짜만 적기', queue.length ? '<button type="button" data-do="nextFile">이 파일 건너뛰기</button>' : '') : `<div class="row"><button type="button" data-do="${queue.length ? 'nextFile' : 'close'}">${queue.length ? '다음 파일 보기' : '닫기'}</button></div>`}</form>`);
   }
 
   function more() {
@@ -1043,7 +1075,9 @@
     dropTrades: (el) => confirmed(el, '한 번 더 누르면 이 계좌의 거래, 수량, 현금, 원금을 모두 비웁니다') && run(el, async () => { const n = $('form', dialog).dataset.name, trades = data.trades.filter((t) => t.account !== n);
       if (!trades.length) throw new Error('다른 계좌에 거래가 하나도 없으면 모두 지울 수 없습니다. 맞는 파일을 먼저 다른 계좌에 넣어 주세요.');
       const holdings = data.holdings.filter((h) => h.account !== n || h.target > 0).map((h) => (h.account === n ? { ...h, qty: 0, avg: 0 } : h));
-      await save({ trades, accounts: data.accounts.map((a) => (a.name === n ? { ...a, cash: 0, kind: habitText({ ...habit(a), paid: 0, paidAt: '' }) } : a)), ...(holdings.length || !data.holdings.length ? { holdings } : {}) }); }),
+      await save({ trades, accounts: data.accounts.map((a) => (a.name === n ? { ...a, cash: 0, kind: habitText({ ...habit(a), paid: 0, paidAt: '', seen: '' }) } : a)), ...(holdings.length || !data.holdings.length ? { holdings } : {}) }); }),
+    tidyTwice: (el) => confirmed(el, '한 번 더 누르면 뺍니다') && run(el.closest('section'), async () => { const gone = new Set(doubled().map(([t]) => t.account)); await save({ trades: Sources.tidy(data.accounts.filter((a) => gone.has(a.name)), data.trades) }); }),
+    nextFile: () => { const queue = pending.queue; pending = queue.shift(); pending.queue = queue; importPreview(); },
     dropTrade: (el) => confirmed(el, '한 번 더 누르면 지웁니다') && run(el, () => { const form = $('form', dialog), t = data.trades.find((x) => x.id === form.dataset.id); return save({ trades: data.trades.filter((x) => x !== t), ...(form.elements.reflect?.checked ? L.settle(data.accounts, data.holdings, [t], []) : {}) }); }),
     // span은 숫자, 나머지는 글자로 둔다
     set: (el) => { const { k, v } = el.dataset; if (v === 'set' && view.span !== 'set') { view.from = view.from || spanStart() || new Date(Date.parse(today()) - 365 * 864e5).toISOString().slice(0, 10); view.to = view.to || today(); } view[k] = k === 'span' && v !== 'set' ? +v : v; if (k === 'who') { view.account = ''; view.month = ''; } view.limit = 60; render(); $(`[data-do="set"][data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
@@ -1074,16 +1108,18 @@
       takeBot(await api({ action: 'command', act: form.dataset.act })); botNext = Date.now() + 5000;
     }),
     account: (form) => run(form, () => saveAccount(form)), paid: (form) => run(form, () => savePaid(form)), trade: async (form) => { let ok; await run(form, async () => { await saveTrade(form); ok = true; }); if (ok && form.dataset.more) { editTrade('', form.type.value, form.account.value, form.date.value); $('.msg', dialog).classList.remove('bad'); $('.msg', dialog).textContent = '저장했습니다. 이어서 적어 주세요.'; } delete form.dataset.more; }, moves: (form) => run(form, () => saveMoves(form)), calc: (form) => run(form, () => calculate(form), true), importRead: (form) => run(form, () => importRead(form), true),
-    importSave: (form) => run(form, async () => {
+    importSave: async (form) => { const queue = pending.queue || []; let ok; await run(form, async () => {
       const f = new FormData(form), fit = new Set(f.getAll('fit')), principal = new Set(f.getAll('principal')), of = new Map(pending.fits.map((x) => [x.n, x])), tables = { trades: [...pending.rest, ...pending.fresh.map((t) => ({ source: '파일', ...t, id: crypto.randomUUID() }))] };
-      if (fit.size || principal.size) tables.accounts = data.accounts.map((a) => ({ ...a, ...(fit.has(a.name) ? { cash: of.get(a.name).full.cash } : {}), ...(principal.has(a.name) ? { kind: habitText({ ...habit(a), paid: of.get(a.name).paid, paidAt: of.get(a.name).last }) } : {}) }));
+      if (!pending.fresh.length && tables.trades.length === data.trades.length) delete tables.trades;
+      const used = new Set(pending.used), seen = (a) => (pending.seen > habit(a).seen ? pending.seen : habit(a).seen);
+      if (used.size) tables.accounts = data.accounts.map((a) => (used.has(a.name) ? { ...a, ...(fit.has(a.name) ? { cash: of.get(a.name).full.cash } : {}), kind: habitText({ ...habit(a), seen: seen(a), ...(principal.has(a.name) ? { paid: of.get(a.name).paid, paidAt: of.get(a.name).last } : {}) }) } : a));
       if (fit.size) tables.holdings = [...data.holdings.filter((h) => !fit.has(h.account)), ...[...fit].flatMap((n) => {
         const { full, shares } = of.get(n), mine = data.holdings.filter((h) => h.account === n);
         return [...mine.filter((h) => h.target > 0 && !full.positions.some((x) => L.same(h, x))).map((h) => ({ ...h, qty: 0, avg: 0 })),
           ...full.positions.map((x) => { const old = mine.find((h) => L.same(h, x)), quote = x.code && data.holdings.find((h) => h.code === x.code); return { target: null, manual: x.code ? null : data.paper?.nav?.[x.name]?.[0] || x.last, price: quote?.price ?? null, change: quote?.change ?? null, ...old, ...(mine.some((h) => h.target > 0) ? {} : { target: shares[x.code || x.name] ?? null }), account: n, code: x.code, name: old?.name || x.name, qty: x.qty, avg: x.avg }; })];
       })];
-      await save(tables); pending = null;
-    }),
+      await save(tables); pending = null; ok = true;
+    }); if (ok && queue.length) { pending = queue.shift(); pending.queue = queue; importPreview(); } },
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) actions[el.dataset.do](el); });
   forms.span = (f) => { const d = [f.from.value, f.to.value].sort(); if (!d[0]) return; [view.from, view.to] = d; render(); };
@@ -1095,6 +1131,7 @@
     if (t.dataset.view) { view[t.dataset.view] = t.value; view.month = ''; view.limit = 60; render(); }
     if (t.dataset.type !== undefined) t.form.dataset.kind = t.value;
     if (t.dataset.swap !== undefined) { pending.swap = t.checked; importPreview(); }
+    if (t.dataset.into !== undefined) { pending.account = t.value; pending.swap = undefined; importPreview(); }
     if (t.dataset.pair !== undefined) { pending.pairs.set(t.dataset.pair, t.value); importPreview(); }
     if (t.dataset.map) { if (t.value === '') delete pending.found.map[t.dataset.map]; else pending.found.map[t.dataset.map] = [+t.value]; importPreview(); $('details', dialog).open = true; }
   });
