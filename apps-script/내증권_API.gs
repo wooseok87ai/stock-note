@@ -50,9 +50,10 @@ function doPost(e) {
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
-      if (q.action === 'sync') { var done = sync_(q); record_(read_('accounts'), read_('holdings')); return json_(done); }
+      if (q.action === 'sync') { var done = sync_(q); redo_(); record_(read_('accounts'), read_('holdings')); return json_(done); }
       if (q.action === 'put') { var bad = put_(q); if (bad) return json_(bad); }
-      var all = readAll_();
+      var redone = redo_(), all = readAll_();
+      if (redone.days) all.redone = redone;
       all.history = record_(all.accounts, all.holdings);
       return json_(all);
     } finally { lock.releaseLock(); }
@@ -94,13 +95,16 @@ function rev_(t, rows) {
 }
 
 function put_(q) {
+  var was = {};
   for (var t in q.tables) {
     if (!TABLES[t]) throw new Error('알 수 없는 표: ' + t);
-    var now = read_(t);
+    var now = was[t] = read_(t);
     if (!q.revs || q.revs[t] !== rev_(t, now)) return { ok: false, error: 'changed' };
     if (now.length > 1 && !q.tables[t].length) throw new Error('표 전체를 지우는 요청은 받지 않습니다.');
   }
+  if (q.tables.trades) { was.accounts = was.accounts || read_('accounts'); was.holdings = was.holdings || read_('holdings'); }
   for (var u in q.tables) write_(u, q.tables[u]);
+  if (q.tables.trades) redoPlan_(was, { trades: q.tables.trades, holdings: q.tables.holdings || was.holdings, accounts: q.tables.accounts || was.accounts });
   return null;
 }
 
@@ -195,6 +199,142 @@ function record_(accounts, holdings) {
   var all = rows.slice(0, start).concat(now), recent = day(new Date(Date.now() - 90 * 864e5)), last = {};
   all.forEach(function (x) { last[x.date.slice(0, 7)] = x.date; });
   return all.filter(function (x) { return x.date >= recent || last[x.date.slice(0, 7)] === x.date; });
+}
+
+/* ---------- 늦게 넣은 거래로 지난 순자산 고치기 ---------- */
+
+// 거래 파일을 며칠이나 몇 주 늦게 넣으면, 그 사이 날마다 적힌 순자산은 옛 수량과 현금으로 계산된 값이다.
+// 지금 수량과 현금에서 그날 뒤의 거래를 거꾸로 빼면 그날의 수량과 현금이 나온다. 넣기 전과 넣은 뒤를 이렇게 되짚어 달라진 만큼만
+// 그날 종가로 값을 매겨 적힌 순자산에 더한다. 고치기 전 값은 자산기록 D열에 남긴다. iMac이 날마다 읽는 계좌는 늦을 일이 없어 건드리지 않는다.
+var CLOSE_SHEET = '지난종가', REDO = 'REDO_', REDO_TRIES = 6;
+
+function num_(v) { return isFinite(Number(v)) ? Number(v) : 0; }
+function dayOf_(v) { return Object.prototype.toString.call(v) === '[object Date]' ? Utilities.formatDate(v, 'Asia/Seoul', 'yyyy-MM-dd') : String(v); }
+function gross_(t) { return num_(t.amount) || num_(t.qty) * num_(t.price); }
+/** 앱의 lib/ledger.js cashOf와 같은 규칙 */
+function cashOf_(t) {
+  var g = gross_(t), cost = num_(t.fee) + num_(t.tax);
+  return { '매수': -g - cost, '매도': g - cost, '배당': g - cost, '이자': g - cost, '입금': g, '출금': -g }[t.type] || 0;
+}
+
+/** day가 끝났을 때의 현금과 종목별 수량 */
+function rollback_(account, holdings, trades, day, id) {
+  var out = { cash: num_(account.cash), qty: {} };
+  holdings.forEach(function (h) { if (num_(h.qty)) out.qty[id(h)] = (out.qty[id(h)] || 0) + num_(h.qty); });
+  trades.forEach(function (t) {
+    if (t.date <= day) return;
+    out.cash -= cashOf_(t);
+    var k = { '매수': 1, '입고': 1, '매도': -1, '출고': -1 }[t.type];
+    if (k && num_(t.qty)) out.qty[id(t)] = (out.qty[id(t)] || 0) - k * num_(t.qty);
+  });
+  return out;
+}
+
+/** 바뀐 거래를 보고 고칠 일을 적어 둔다. 거래만으로 설명되지 않는 변화(수량을 손으로 고친 것, 겹친 거래를 지운 것)는 짐작하지 않고 둔다. */
+function redoPlan_(was, now) {
+  var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  now.accounts.forEach(function (a) {
+    var before = was.accounts.filter(function (x) { return x.name === a.name; })[0], of = function (list) { return list.filter(function (x) { return x.account === a.name; }); };
+    if (!before || a.autoAt) return;
+    var t0 = of(was.trades), t1 = of(now.trades), h0 = of(was.holdings), h1 = of(now.holdings), count = {}, codes = {}, from = '';
+    var key = function (t) { return [t.date, t.type, t.code || t.name, num_(t.qty), Math.round(gross_(t)), Math.round(num_(t.fee) + num_(t.tax))].join('|'); };
+    t1.forEach(function (t) { count[key(t)] = (count[key(t)] || 0) + 1; });
+    t0.forEach(function (t) { count[key(t)] = (count[key(t)] || 0) - 1; });
+    for (var k in count) if (count[k] && (!from || k.slice(0, 10) < from)) from = k.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || from >= today) return;
+    [h0, h1, t0, t1].forEach(function (list) { list.forEach(function (x) { if (x.code && x.name) codes[x.name] = x.code; }); });
+    var id = function (x) { return x.code || codes[x.name] || x.name; };
+    var gap = function (day) {
+      var p = rollback_(before, h0, t0, day, id), q = rollback_(a, h1, t1, day, id), d = { cash: Math.round(q.cash - p.cash), qty: {} };
+      Object.keys(p.qty).concat(Object.keys(q.qty)).forEach(function (k) { var v = Number(((q.qty[k] || 0) - (p.qty[k] || 0)).toFixed(6)); if (Math.abs(v) > 1e-4) d.qty[k] = v; });
+      return d;
+    };
+    var eve = gap(Utilities.formatDate(new Date(new Date(from + 'T12:00:00+09:00').getTime() - 864e5), 'Asia/Seoul', 'yyyy-MM-dd'));
+    if (Math.abs(eve.cash) > 1000 || Object.keys(eve.qty).length) return;
+    var days = {}, steps = [], last = '', keys = {}, near = {};
+    t0.concat(t1).forEach(function (t) { if (t.date >= from && t.date < today) days[t.date] = true; });
+    Object.keys(days).sort().forEach(function (day) {
+      var d = gap(day), text = JSON.stringify(d);
+      if (text !== last) steps.push([day, d.cash, d.qty]);
+      last = text;
+      for (var k in d.qty) keys[k] = true;
+    });
+    if (!steps.length) return;
+    // 종가를 끝내 못 받은 종목(코드 없는 펀드 등)은 가장 나중에 거래한 가격이나 지금 가격으로 대신한다
+    h1.forEach(function (h) { if (keys[id(h)]) near[id(h)] = num_(h.price) || num_(h.manual); });
+    t1.slice().sort(function (x, y) { return x.date < y.date ? -1 : 1; }).forEach(function (t) { if (keys[id(t)] && t.date >= from && num_(t.qty) && gross_(t) && /매수|매도/.test(t.type)) near[id(t)] = Number((gross_(t) / t.qty).toFixed(4)); });
+    PropertiesService.getScriptProperties().setProperty(REDO + Utilities.getUuid(), JSON.stringify({ account: a.name, to: today, steps: steps, near: near, tries: 0 }));
+  });
+}
+
+/** 적어 둔 일을 한다. 구글이 종가를 아직 안 주면 다음에 앱을 열거나 iMac이 자료를 보낼 때 다시 한다. */
+function redo_() {
+  var props = PropertiesService.getScriptProperties(), all = props.getProperties(), out = { days: 0, accounts: [], months: [] };
+  for (var p in all) {
+    if (p.indexOf(REDO) !== 0) continue;
+    var job = JSON.parse(all[p]), codes = {};
+    job.steps.forEach(function (s) { for (var k in s[2]) if (/^[0-9][0-9A-Z]{5}$/.test(k)) codes[k] = true; });
+    codes = Object.keys(codes);
+    var book = codes.length ? closes_(codes, job.steps[0][0], job.to) : {};
+    if (codes.some(function (c) { return !book[c]; }) && ++job.tries < REDO_TRIES) { props.setProperty(p, JSON.stringify(job)); continue; }
+    redoWrite_(job, book, out);
+    props.deleteProperty(p);
+  }
+  return out;
+}
+
+function redoWrite_(job, book, out) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HISTORY_SHEET), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return;
+  sh.getRange(1, 4, 1, 1).setValues([['고치기 전']]).setFontWeight('bold');
+  sh.getRange(2, 1, n, 4).getValues().forEach(function (r, i) {
+    var day = dayOf_(r[0]), step = null;
+    if (String(r[1]) !== job.account || day >= job.to) return;
+    job.steps.forEach(function (s) { if (s[0] <= day) step = s; });
+    if (!step) return;
+    var add = step[1];
+    for (var k in step[2]) {
+      var price = book[k] ? closeOn_(book[k], day) : null;
+      add += step[2][k] * (price || job.near[k] || 0);
+    }
+    var old = num_(r[2]), value = Math.round(old + add);
+    if (value === old || value < 0) return;
+    sh.getRange(i + 2, 3, 1, 1).setValues([[value]]);
+    sh.getRange(i + 2, 4, 1, 1).setNumberFormat('@').setValues([[(r[3] === '' ? '' : r[3] + ', ') + old]]);
+    out.days++;
+    if (out.accounts.indexOf(job.account) < 0) out.accounts.push(job.account);
+    if (out.months.indexOf(day.slice(0, 7)) < 0) out.months.push(day.slice(0, 7));
+  });
+}
+
+/** day나 그 앞 14일 안의 마지막 종가 */
+function closeOn_(rows, day) {
+  var got = null, floor = Utilities.formatDate(new Date(new Date(day + 'T12:00:00+09:00').getTime() - 14 * 864e5), 'Asia/Seoul', 'yyyy-MM-dd');
+  rows.forEach(function (r) { if (r[0] <= day && r[0] >= floor) got = r[1]; });
+  return got;
+}
+
+/** 종목마다 from 2주 전부터 to까지의 종가 {코드: [[날짜, 종가], …]}. 못 받은 종목은 빠진다. */
+function closes_(codes, from, to) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(CLOSE_SHEET) || ss.insertSheet(CLOSE_SHEET), out = {};
+  var date = function (d, back) { var x = new Date(new Date(d + 'T12:00:00+09:00').getTime() - back * 864e5); return 'DATE(' + Utilities.formatDate(x, 'Asia/Seoul', 'yyyy-MM-dd').split('-').map(Number).join(',') + ')'; };
+  sh.hideSheet();
+  codes.slice(0, 12).forEach(function (c, i) {
+    var f = function (m) { return 'GOOGLEFINANCE("' + m + ':' + c + '","close",' + date(from, 15) + ',' + date(to, -1) + ',"DAILY")'; };
+    sh.getRange(1, i * 2 + 1).setFormula('=IFERROR(' + f('KRX') + ',' + f('KOSDAQ') + ')');
+  });
+  for (var go = 0; go < 6; go++) {
+    SpreadsheetApp.flush();
+    var n = sh.getLastRow(), v = n > 1 ? sh.getRange(1, 1, n, codes.length * 2).getValues() : [];
+    codes.forEach(function (c, i) {
+      var rows = v.filter(function (r) { return typeof r[i * 2 + 1] === 'number' && Object.prototype.toString.call(r[i * 2]) === '[object Date]'; }).map(function (r) { return [dayOf_(r[i * 2]), r[i * 2 + 1]]; });
+      if (rows.length) out[c] = rows;
+    });
+    if (codes.every(function (c) { return out[c]; })) break;
+    Utilities.sleep(1000);
+  }
+  codes.forEach(function (c, i) { sh.getRange(1, i * 2 + 1).clearContent(); });
+  return out;
 }
 
 /* ---------- 자동매매 상태와 시작, 정지 ---------- */

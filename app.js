@@ -32,10 +32,12 @@
     throw e;
   }
   let moved = false;     // 시트에 적힌 펀드 기준가가 옛 것인지
+  let fixed = null;      // 늦게 넣은 거래로 다시 계산한 지난 순자산. 앱을 닫을 때까지 보여 준다
   function accept(d) {
     // 구글에 시세가 없는 펀드는 iMac이 보낸 기준가(이름: [가격, 날짜])를 직접 입력가 자리에 쓴다
     moved = false;
     for (const h of d.holdings || []) { const p = !h.code && d.paper?.nav?.[h.name]; if (p?.[0] > 0 && h.manual !== p[0]) { h.manual = p[0]; moved = true; } }
+    if (d.redone) fixed = d.redone; else if (fixed) d.redone = fixed;
     data = d; botAt = Date.now(); d.botAt = botAt; if (!sample) store(DATA, d); }
   async function refresh() {
     if (!conf || sample || busy) return;
@@ -506,6 +508,7 @@
       if (targets(a.name)) { const { r } = plan(a), off = r.rows.filter((i) => i.over || i.under); out.push([!r.errors.length && !off.length, `${a.name} 비중`, r.errors.length ? r.errors.join(' ') : off.length ? off.map((i) => `${i.name} ${(i.weight * 100).toFixed(0)}% (목표 ${+(i.target * 100).toFixed(1)}%)`).join(', ') : '모두 정한 범위 안에 있습니다', 'pension', '자세히']); }
     }
     const ways = picked().map((a) => [a.name, wayOf(a)]), old = ways.filter(([, w]) => w.due), twice = doubled(), open_ = data.paper?.sources?.found;
+    if (data.redone) out.push([true, `지난 순자산 ${data.redone.days}일치를 다시 계산했습니다`, `늦게 넣은 거래를 반영했습니다: ${data.redone.accounts.join(', ')} (${data.redone.months.map((m) => `${+m.slice(5)}월`).join(', ')})`, 'assets', '기록 보기']);
     if (open_) out.push([false, `증권사 API에 새 계좌 ${open_}개가 열렸습니다`, 'iMac에서 이으면 거래와 잔고가 저절로 들어옵니다', 'accounts', '이을 날짜 보기']);
     if (old.length) out.push([false, '거래내역 파일을 넣을 때입니다', old.map(([n, w]) => `${n} (${+w.at.slice(5, 7)}월 ${+w.at.slice(8)}일까지 있음)`).join(', '), 'journal', '파일 넣기']);
     if (twice.length) out.push([false, `두 번 적힌 거래 ${twice.length}건`, 'iMac이 읽은 거래와 전에 적은 거래가 겹칩니다', 'accounts', '정리하기']);
